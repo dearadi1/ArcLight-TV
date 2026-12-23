@@ -1,10 +1,10 @@
 # 弧光 0.7.12 验证记录
 
-2026 年 12 月 22 日。应用标识 `me.dearadi.yingjian`，版本号 19。首页的退出确认使用独立卡片。播放页的返回和暂停逻辑沿用 [0.7.11 的按键规则](player-remote.md)。上一版的测试记录见 [0.7.11](archive/0.7.11/verification.md)。
+2026 年 12 月 22 日。应用标识 `me.dearadi.yingjian`，版本号 19。首页的退出确认使用独立卡片。播放页的返回和暂停逻辑沿用 [0.7.11 的按键规则](archive/0.7.11/player-remote.md)。上一版的测试记录见 [0.7.11](archive/0.7.11/verification.md)。当前源码的适配验证另见[多设备适配与验证](adaptive.md)。
 
 ## 公开版本
 
-标签 `v0.7.12` 对应首次公开的源码快照。与下方投影实测的安装包相比，应用代码仅将“关于弧光”中的作者署名更新为 **lyj**。下方的签名与 SHA-256 记录对应当时实测的安装包。仓库不含签名密钥、安装包或个人片源表。
+标签 `v0.7.12` 对应首次公开的源码快照。与下方投影实测的安装包相比，应用代码只改动了“关于弧光”的署名。下方的签名与 SHA-256 记录对应当时实测的安装包。仓库不含签名密钥、安装包或个人片源表。
 
 ## 首页返回键
 
@@ -24,8 +24,8 @@
 
 1. 使用两集自制离线样片《湖畔来信》，每集 48 秒。快进并播放第一集到结尾，首页仍是普通退出。
 2. 两集均播放到结尾后，确认卡显示片名和本地下载数。向右后显示[选中的退出并删除](evidence/home-warning.png)。按返回取消，回到下载页仍可见两集。切到系统桌面、点背景取消后再次确认两集都保留。
-3. [自动清理测试](../app/src/androidTest/java/me/dearadi/yingjian/download/WatchedExitTest.kt)在独立模拟器执行真实删除。取消完成标记、关闭设置、文件夹中新增一集时，过期的清理计划均不生效。满足条件的整夹清理后，同名不同年份的下载保留，重下的文件不会继承已看完标记。
-4. [确认卡测试](../app/src/androidTest/java/me/dearadi/yingjian/ui/HomeExitInstrumentedTest.kt)验证默认焦点、方向键、取消、切入后台和重复确认。[提示文案测试](../app/src/test/java/me/dearadi/yingjian/ui/HomeExitTest.kt)检查长标题、多个文件夹、没有任务、继续下载和停止解析等情况。
+3. [自动清理测试](../app/src/androidTest/java/tv/arclight/download/WatchedExitTest.kt)在独立模拟器执行真实删除。取消完成标记、关闭设置、文件夹中新增一集时，过期的清理计划均不生效。满足条件的整夹清理后，同名不同年份的下载保留，重下的文件不会继承已看完标记。
+4. [确认卡测试](../app/src/androidTest/java/tv/arclight/ui/HomeExitInstrumentedTest.kt)验证默认焦点、方向键、取消、切入后台和重复确认。[提示文案测试](../app/src/test/java/tv/arclight/ui/HomeExitTest.kt)检查长标题、多个文件夹、没有任务、继续下载和停止解析等情况。
 
 ## 投影覆盖安装
 
@@ -44,6 +44,8 @@ SHA-256 7495c8f8931b831323ebe8ad693ff8c4739ac513ec0f2c2de846ac1a89e2b627
 Debug、断网 offlineCheck、Android 测试和精简 Release 构建成功。Lint 为 0 个错误、8 条既有警告。APK 对齐检查、v2 和 v3 签名校验通过，签名证书与旧版一致。
 
 ## 复测步骤
+
+下方命令对应 `v0.7.12`。当前开发版的测试包名已改为 `tv.arclight.test`，请使用 [README 的本机测试步骤](../README.md#本机测试)。
 
 1. 根据 [README](../README.md) 编译调试、测试和断网构建。使用独立 Android 模拟器，以下 `$DEVICE` 应指向该模拟器。不要把带有个人观看数据的投影当作故障注入环境。
 2. 使用 Python 3 和支持 drawtext、libx264、libx265 与 AAC 的 FFmpeg 生成样片。可用 `--font` 和 `--mono` 指定本机字体。保持回环服务运行。

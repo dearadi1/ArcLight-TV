@@ -1,0 +1,519 @@
+package tv.arclight
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tv.arclight.data.*
+import tv.arclight.download.OfflineMeta
+import tv.arclight.download.Quality
+import tv.arclight.download.SavedItem
+import tv.arclight.download.WAIT_FOR_DOWNLOAD
+import tv.arclight.download.WatchedFolder
+import tv.arclight.download.folderKey
+import tv.arclight.download.playbackCopy
+import tv.arclight.download.localSelection
+import java.io.File
+import java.time.LocalDate
+
+enum class Page(val label: String) {
+    HOME("首页"), SEARCH("搜索"), LIBRARY("片库"), SAVED("下载"), SITES("片源"), DETAIL("详情"), PLAYER("播放")
+}
+
+data class Viewing(
+    val choice: Choice, val position: Long = 0, val saved: SavedItem? = null,
+    val demo: Boolean = false, val downloadsOnly: Boolean = false,
+)
+
+data class SearchState(
+    val query: String = "", val results: List<Film> = emptyList(), val complete: Int = 0,
+    val expected: Int = 0, val failed: Int = 0, val page: Int = 1, val exhausted: Boolean = false,
+    val fromChart: Boolean = false,
+) {
+    val full get() = results.size >= MAX_SEARCH_RESULTS
+    val running get() = !full && complete < expected
+
+    internal fun append(response: ResponsePage, initialSize: Int): SearchState {
+        if (full) return this
+        val merged = (results.asSequence() + response.films.asSequence()).distinctBy { it.key }
+            .take(MAX_SEARCH_RESULTS).toList()
+        val done = complete + 1
+        return copy(results = merged, complete = done,
+            failed = failed + if (response.failed) 1 else 0,
+            exhausted = merged.size >= MAX_SEARCH_RESULTS || done == expected && merged.size == initialSize)
+    }
+}
+
+class Theater(application: Application) : AndroidViewModel(application) {
+    val app = application as ArcLightApp
+    val sources = app.sources.state
+    val settings get() = sources.value ?: Settings()
+    val library = app.library.all().onStart { app.library.trimHistory() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val offline = app.offline
+    val staged get() = File(app.filesDir, "incoming.json")
+    var page by mutableStateOf(Page.HOME)
+        private set
+    private var beforeDetail = Page.HOME
+    private var beforePlayer = Page.HOME
+    var viewing by mutableStateOf<Viewing?>(null)
+        private set
+    var detail by mutableStateOf<Choice?>(null)
+        private set
+    var downloadDetail by mutableStateOf(false)
+        private set
+    var query by mutableStateOf("")
+    var search by mutableStateOf(SearchState())
+        private set
+    var selectedResult by mutableStateOf("")
+    var homeSelection = ""
+    var restoredCollection = ""
+    var downloadFolder by mutableStateOf<String?>(null)
+        private set
+    var focusedFolder = ""
+    var focusedDownload = ""
+    var historyTab: Boolean? = null
+    var searchFilter by mutableStateOf("")
+    private val charts = Charts(File(app.noBackupFilesDir, "charts-v1"), app.network::chartJson)
+    private val dailyFilms = DailyFilms(File(app.noBackupFilesDir, "charts-v1/daily.json"), app.network::chartJson)
+    internal var dailyPool by mutableStateOf<DailyPool?>(null)
+        private set
+    internal var homeDate by mutableStateOf(LocalDate.now())
+        private set
+    internal var dailyReady by mutableStateOf(false)
+        private set
+    private val posters = ChartPosters(File(app.cacheDir, "chart-art-v1"), app.network::previewFilms)
+    private val online = app.online
+    var chartRows by mutableStateOf<List<ChartRow>>(emptyList())
+        private set
+    var chartLoading by mutableStateOf(true)
+        private set
+    var chartSnapshotReady by mutableStateOf(false)
+        private set
+    private var chartJob: Job? = null
+    // A single arriving cover should invalidate only subscribers of that film.
+    private val artwork = mutableMapOf<String, androidx.compose.runtime.MutableState<Film?>>()
+    private val artworkRequests = KeyedLock<String>()
+    private val misses = mutableMapOf<String, Long>()
+    var preview by mutableStateOf<Preview?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var queueText by mutableStateOf("")
+        private set
+    var notice by mutableStateOf("")
+        private set
+    private var messageJob: Job? = null
+    private var searchJob: Job? = null
+    private var screenJob: Job? = null
+    private var queueJob: Job? = null
+    private var queueFolders = emptySet<String>()
+
+    init {
+        viewModelScope.launch {
+            sources.filterNotNull().first()
+            offline.reopen()
+        }
+    }
+
+    fun refreshCharts() {
+        if (page != Page.HOME || chartJob?.isActive == true) return
+        chartJob = viewModelScope.launch {
+            chartLoading = true
+            try {
+                val today = LocalDate.now()
+                if (!chartSnapshotReady) dailyPool = dailyFilms.saved()
+                val batch = async {
+                    if (online) dailyFilms.refresh(today, dailyPool) else dailyPool
+                }
+                val rows = (if (chartRows.isEmpty()) charts.saved() else chartRows.associateBy { it.chart }).toMutableMap()
+                fun publish() {
+                    chartRows = Chart.entries.mapNotNull(rows::get)
+                }
+                publish()
+                if (dailyPool != null && !dailyReady) {
+                    homeDate = dailyPool!!.day
+                    dailyReady = true
+                }
+                chartSnapshotReady = true
+                if (online) charts.refresh(rows.toMap()).collect { row ->
+                    rows[row.chart] = row
+                    // Prefer the high-rated films on cold start. Never displace an existing focused shelf.
+                    if (Chart.ACCLAIMED in rows || chartRows.isNotEmpty()) publish()
+                }
+                publish()
+                dailyPool = batch.await()
+                homeDate = today
+                dailyReady = true
+                val current = chartRows.flatMapTo(mutableSetOf()) { row -> row.items.map { it.id } }
+                dailyPool?.let { pool ->
+                    (pool.classics + pool.discoveries).mapTo(current) { it.id }
+                }
+                artwork.keys.toList().filterNot(current::contains).forEach { artwork.remove(it) }
+                misses.keys.retainAll(current)
+                posters.clean()
+                app.years.clean()
+                app.cinema.clean()
+            } finally {
+                chartSnapshotReady = true
+                chartLoading = false
+            }
+        }
+    }
+
+    private fun artCell(subject: Subject) = artwork.getOrPut(subject.id) { mutableStateOf(null) }
+
+    fun artworkFor(subject: Subject): Film? = artCell(subject).value
+
+    suspend fun loadArtwork(subject: Subject): Film? = artworkRequests.run(subject.id) {
+        val cell = artCell(subject)
+        cell.value?.let { return@run it }
+        if (page != Page.HOME || (misses[subject.id] ?: 0L) > android.os.SystemClock.elapsedRealtime()) return@run null
+        val enabled = settings.active
+        val film = posters.resolve(subject, enabled, online)
+        if (enabled != settings.active || artwork[subject.id] !== cell) return@run null
+        if (film != null) cell.value = film
+        else misses[subject.id] = android.os.SystemClock.elapsedRealtime() + 45_000
+        film
+    }
+
+    fun notify(text: String) {
+        notice = text
+        messageJob?.cancel()
+        messageJob = viewModelScope.launch { delay(3400); notice = "" }
+    }
+
+    fun open(section: Page) {
+        screenJob?.cancel()
+        busy = false
+        preview = null
+        if (section == Page.SAVED && page != Page.PLAYER) {
+            downloadFolder = null
+            focusedFolder = ""
+            focusedDownload = ""
+        }
+        page = section
+        if (section == Page.SAVED) offline.refresh()
+        if (section != Page.PLAYER) viewing = null
+    }
+
+    fun enterFolder(key: String) {
+        focusedFolder = key
+        downloadFolder = key
+    }
+
+    fun leaveFolder() { downloadFolder = null }
+
+    fun leavePlayer() {
+        if (page == Page.PLAYER) open(beforePlayer)
+    }
+
+    fun back() {
+        when {
+            busy -> { screenJob?.cancel(); busy = false }
+            preview != null -> preview = null
+            page == Page.PLAYER -> leavePlayer()
+            page == Page.DETAIL -> open(beforeDetail)
+            page == Page.SAVED && downloadFolder != null -> leaveFolder()
+            page != Page.HOME -> open(Page.HOME)
+        }
+    }
+
+    fun find(next: Boolean = false) {
+        if (next && (search.running || search.exhausted || search.full)) return
+        val term = if (next) search.query else query.trim()
+        if (term.isBlank()) return notify("请先输入片名")
+        val expected = settings.searchSites(SearchMode.MANUAL).size
+        if (expected == 0) return notify("请先启用可搜索的片源")
+        searchJob?.cancel()
+        selectedResult = ""
+        if (!next) searchFilter = ""
+        val initial = if (next) search.results else emptyList()
+        val num = if (next) search.page + 1 else 1
+        search = SearchState(term, initial, expected = expected, page = num)
+        searchJob = viewModelScope.launch {
+            // Stop remaining requests once this search has filled the entire list.
+            app.network.search(term, page = num).firstOrNull { response ->
+                search = search.append(response, initial.size)
+                search.full
+            }
+        }
+    }
+
+    private fun operation(error: String, block: suspend () -> Unit) {
+        if (busy) return
+        screenJob = viewModelScope.launch {
+            busy = true
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { notify(error) }
+            finally { if (kotlinx.coroutines.currentCoroutineContext()[Job]?.isCancelled != true) busy = false }
+        }
+    }
+
+    fun previewFile(uri: Uri? = null) = operation("无法读取配置，请检查文件和 sites 数组") {
+        preview = withContext(Dispatchers.IO) {
+            val input = if (uri != null) app.contentResolver.openInputStream(uri)
+                else if (BuildConfig.DEBUG) staged.inputStream() else null
+            val result = SiteParser.preview(requireNotNull(input).use { it.readBounded() })
+            if (uri == null && BuildConfig.DEBUG) staged.delete()
+            result
+        }
+    }
+
+    fun previewLink(url: String, plain: Boolean) = operation("读取失败，请检查地址、网络或明文选项") {
+        preview = app.network.importFrom(url, plain)
+    }
+
+    private fun clearSearch() {
+        resetSearch()
+        artwork.values.forEach { it.value = null }
+        artwork.clear()
+        misses.clear()
+        viewModelScope.launch { posters.clean(clear = true) }
+    }
+
+    fun filterBy(key: String) {
+        searchFilter = key
+        selectedResult = ""
+    }
+
+    fun resetSearch() {
+        searchJob?.cancel()
+        search = SearchState()
+        selectedResult = ""
+        searchFilter = ""
+        query = ""
+    }
+
+    fun applyPreview(plain: Boolean) {
+        val data = preview ?: return
+        operation("未导入，请选择可用的片源") {
+            app.sources.replace(data, plain)
+            clearSearch()
+            preview = null
+            notify("已导入 ${data.accepted(plain).size} 个片源，可在片源页撤销")
+        }
+    }
+
+    fun undo() = operation("无法撤销导入") {
+        app.sources.undo()
+        clearSearch()
+        notify("已恢复上次导入前的配置")
+    }
+
+    fun forgetSites() = operation("清除失败") {
+        app.sources.clear()
+        clearSearch()
+        notify("已清除片源和上次导入的备份")
+    }
+
+    fun toggle(site: Site) = operation("设置未保存") {
+        app.sources.changeSite(site.key)
+        clearSearch()
+    }
+
+    fun autoSwitch(value: Boolean) = operation("设置未保存") { app.sources.automatic(value) }
+    fun reduceMotion(value: Boolean) = operation("设置未保存") { app.sources.reducedMotion(value) }
+    // A quick tab change cancels the current page's lookups, never a confirmed choice.
+    fun wallpaper(value: Wallpaper) {
+        viewModelScope.launch {
+            try { app.wallpaper.choose(value) }
+            catch (_: java.io.IOException) { notify("背景未保存") }
+        }
+    }
+    fun importWallpaper(image: Uri) {
+        viewModelScope.launch {
+            try { app.wallpaper.importImage(image) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { notify("无法读取背景，请选择 32 MB 以内的图片") }
+        }
+    }
+    fun downloadThreads(count: Int) = operation("线程设置未保存") { app.sources.downloadThreads(count) }
+    fun downloadEpisodes(count: Int) = operation("并行集数未保存") { app.sources.downloadEpisodes(count) }
+    fun removeWatchedOnExit(enabled: Boolean) = operation("设置未保存") {
+        app.sources.removeWatchedOnExit(enabled)
+    }
+    fun allowPlain(value: Boolean) = operation("设置未保存") { app.sources.allowHttp(value); clearSearch() }
+    fun forgetHistory() = operation("清除失败") { app.library.forgetHistory(); notify("已清除观看历史") }
+    fun forget(mark: Bookmark) = operation("删除观看记录失败") { app.library.forget(mark) }
+    fun favorite(film: Film, value: Boolean) = operation("收藏未保存") {
+        if (!app.library.setFavorite(film, value)) notify("收藏已达 $MAX_FAVORITES 条，请在片库长按确定键取消收藏")
+    }
+
+    fun details(film: Film, resume: Boolean = false) {
+        if (page == Page.SEARCH) selectedResult = film.key
+        if (page == Page.LIBRARY) restoredCollection = film.key
+        operation("未找到有效线路，可在搜索页选择其他片源") {
+            showDetail(app.network.details(film), resume)
+        }
+    }
+
+    fun bookmark(mark: Bookmark, resume: Boolean = false) {
+        if (page == Page.LIBRARY) restoredCollection = mark.key
+        mark.chartSubject()?.let { explore(it); return }
+        operation("无法读取影片，请检查原片源或下载内容") {
+            val entries = offline.snapshot()
+            val copy = entries.playbackCopy(mark)
+            if (copy != null) {
+                if (resume && !copy.playable) return@operation notify(WAIT_FOR_DOWNLOAD)
+                val choice = entries.localSelection(mark, copy)
+                if (resume) {
+                    show(Viewing(choice, mark.positionFor(choice), copy, downloadsOnly = true))
+                } else {
+                    beforeDetail = page
+                    downloadDetail = true
+                    detail = choice
+                    page = Page.DETAIL
+                }
+            } else {
+                showDetail(app.network.details(mark.film()), resume)
+            }
+        }
+    }
+
+    private suspend fun showDetail(full: Film, resume: Boolean = false) {
+        val mark = app.library.get(full.key)
+        val selection = mark?.restore(full) ?: Choice(full, 0, 0)
+        if (page != Page.DETAIL && page != Page.PLAYER) beforeDetail = page
+        downloadDetail = false
+        detail = selection
+        page = Page.DETAIL
+        if (resume) startPlayback(selection, preferLocal = true)
+    }
+
+    private val lookup = SubjectLookup(
+        search = { app.network.search(it) },
+        year = { app.years.resolve(it, online) },
+        details = { app.network.details(it) }
+    )
+
+    fun explore(subject: Subject) {
+        if (settings.searchSites(SearchMode.MANUAL).isEmpty()) {
+            open(Page.SITES)
+            return
+        }
+        operation("未找到可用正片，请在搜索中选择其他版本") {
+            val result = lookup.resolve(subject, artworkFor(subject))
+            if (result.selected != null) {
+                showDetail(result.selected)
+            } else {
+                resetSearch()
+                query = subject.title
+                search = SearchState(query, result.choices, complete = result.received, expected = result.received,
+                    failed = result.failed, exhausted = true, fromChart = true)
+                selectedResult = result.choices.firstOrNull()?.key.orEmpty()
+                page = Page.SEARCH
+            }
+        }
+    }
+
+    fun select(choice: Choice) { detail = choice }
+
+    fun play(choice: Choice, preferLocal: Boolean = true) = operation("无法打开播放内容") {
+        startPlayback(choice, preferLocal)
+    }
+
+    private suspend fun startPlayback(choice: Choice, preferLocal: Boolean) {
+        val copy = if (preferLocal) offline.snapshot().playbackCopy(choice) else null
+        if (copy != null && !copy.playable) return notify(WAIT_FOR_DOWNLOAD)
+        if (downloadDetail && copy == null) return notify("本地缓存已变更，请重新选集")
+        val pos = library.value.firstOrNull { it.key == choice.film.key }?.positionFor(choice) ?: 0L
+        show(Viewing(choice, pos, copy, downloadsOnly = downloadDetail))
+    }
+
+    fun playSaved(selected: SavedItem) {
+        val item = offline.entries.value.firstOrNull { it.request.id == selected.request.id && it.playable }
+            ?: return notify("下载状态已改变，请重新选择")
+        // Provide the same local-only episode list when starting in a folder
+        // as when starting from a library bookmark.
+        val selectedMark = Bookmark.from(item.meta.film()).copy(label = item.meta.label, line = item.meta.line)
+        val choice = offline.entries.value.localSelection(selectedMark, item)
+        val pos = library.value.firstOrNull { it.key == choice.film.key }?.positionFor(choice) ?: 0L
+        show(Viewing(choice, pos, saved = item, downloadsOnly = true))
+    }
+
+    fun sample() {
+        val film = Film("internal", "本机", "signal", "声画测试", lines = listOf(
+            Line("720p", listOf(Episode("左右声道", "asset:///signal.mp4")))))
+        show(Viewing(Choice(film, 0, 0), demo = true))
+    }
+
+    private fun show(intent: Viewing) {
+        beforePlayer = page
+        viewing = intent
+        page = Page.PLAYER
+    }
+
+    fun download(batch: List<Choice>, quality: Quality) {
+        if (batch.isEmpty()) return notify("请选择要下载的剧集")
+        if (queueJob?.isActive == true) return notify("上一批仍在解析，请稍候")
+        queueJob = viewModelScope.launch {
+            queueFolders = batch.mapTo(mutableSetOf()) { OfflineMeta.from(it).folderKey() }
+            var added = 0
+            var failed = 0
+            try {
+                batch.forEachIndexed { index, choice ->
+                    queueText = "正在解析 ${index + 1} / ${batch.size}"
+                    try {
+                        if (offline.enqueue(choice, quality)) added++
+                    } catch (_: TimeoutCancellationException) { failed++ }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed++ }
+                }
+                val skipped = batch.size - added - failed
+                notify(listOfNotNull("已加入 $added 集",
+                    if (skipped > 0) "已有 $skipped 集" else null,
+                    if (failed > 0) "$failed 集无法下载，请检查线路或授权" else null).joinToString("  ·  "))
+            } finally {
+                queueText = ""
+                queueFolders = emptySet()
+            }
+        }
+    }
+
+    internal fun exitFolders() = optional { offline.exitFolders().filterNot { it.key in queueFolders } }.orEmpty()
+
+    internal suspend fun confirmedExit(folders: List<WatchedFolder>) {
+        queueJob?.cancel()
+        if (folders.isEmpty() || page != Page.HOME) return
+        // If the index is unavailable, keep the files and still allow the user to exit.
+        kotlinx.coroutines.withTimeoutOrNull(2_500) { optional { offline.removeFinished(folders) } }
+    }
+
+    fun cancelQueue() {
+        queueJob?.cancel()
+        notify("已停止解析，已加入的任务保留")
+    }
+
+    fun restore(item: SavedItem) = operation("可用空间不足，请先清理") { offline.resume(item) }
+    fun deleteFolder(key: String, snapshot: List<SavedItem>) = operation("删除下载失败") {
+        if (key in queueFolders || !offline.deleteFolderIfCurrent(key, snapshot)) {
+            notify("下载已变化，请重新选择文件夹")
+        }
+    }
+    fun restoreFolder(items: List<SavedItem>) = operation("可用空间不足，请先清理") {
+        offline.resumeFolder(items)
+    }
+    fun repair(item: SavedItem) = operation("重新获取失败，请检查片源、网络或可用空间") {
+        offline.repair(item)
+        notify("已重新获取地址，正在更新缓存")
+    }
+}
