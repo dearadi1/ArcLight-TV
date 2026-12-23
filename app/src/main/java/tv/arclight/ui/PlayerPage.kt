@@ -8,6 +8,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +19,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -137,18 +139,35 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
         dismissed = true
         bar = PlayerBar.HIDDEN
     }
+    fun showBars() {
+        if (c.searching) return
+        exit.clear()
+        seeker.cancel()
+        bar = PlayerBar.FULL
+        activity++
+    }
+    val tap by rememberUpdatedState {
+        when {
+            pane != null -> close()
+            controls -> hideBars()
+            else -> showBars()
+        }
+    }
     fun toggle() {
         exit.clear()
         if (!controls || stopped) hideBars()
         c.toggle()
     }
+    val doubleTap by rememberUpdatedState {
+        if (pane == null && !c.searching && c.failure.isBlank()) {
+            activity++
+            toggle()
+        }
+    }
     fun pulse() {
         if (!controls && !paused) bar = PlayerBar.SEEK
     }
 
-    fun requestExit() {
-        if (exit.press(SystemClock.elapsedRealtime())) vm.back()
-    }
     val deadline = exit.deadline
     LaunchedEffect(paused) {
         // A media-session pause may dismiss a temporary timeline, never the button row.
@@ -174,7 +193,8 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
             pane != null -> back()
             // Closing either timeline is a complete action, independent of the exit gesture.
             controls || timeline || scrubbing -> hideBars()
-            else -> requestExit()
+            // Only an unqualified system Back needs confirmation. The exit button is explicit.
+            exit.press(SystemClock.elapsedRealtime()) -> vm.leavePlayer()
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)
@@ -221,10 +241,7 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
                 if (event.repeatCount == 0) {
                     if (controls || code == NativeKey.KEYCODE_DPAD_UP) {
                         hideBars()
-                    } else if (!c.searching) {
-                        seeker.cancel()
-                        bar = PlayerBar.FULL
-                    }
+                    } else showBars()
                 }
                 return@onPreviewKeyEvent true
             }
@@ -265,6 +282,11 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
                 else -> 175.dp
             }),
             update = { it.setCues(c.captions) })
+        // The picture sits below the controls. Resolve the tap count before changing
+        // either the overlay or playback, and discard pending taps on episode changes.
+        Box(Modifier.matchParentSize().pointerInput(c.choice, pane) {
+            detectTapGestures(onDoubleTap = { doubleTap() }, onTap = { tap() })
+        })
         PlayerStatus(c, motion)
         AnimatedVisibility(visibleState = controlsState, modifier = Modifier.align(Alignment.BottomCenter),
             enter = if (motion) fadeIn(tween(185)) + slideInVertically(tween(260, easing = LinearOutSlowInEasing)) { it / 5 }
@@ -273,7 +295,7 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
                 else ExitTransition.None) {
             CompositionLocalProvider(LocalAutoFocus provides controls) {
                 PlayerControls(c, seeker, controls, Modifier.focusProperties { canFocus = controls },
-                    ::open, ::toggle, { activity++ }) { hideBars(); requestExit() }
+                    ::open, ::toggle, { activity++ }, exit = vm::leavePlayer)
             }
         }
         AnimatedVisibility(visibleState = seekState,

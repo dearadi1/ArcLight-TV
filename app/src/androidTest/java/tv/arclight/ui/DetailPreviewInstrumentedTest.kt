@@ -6,8 +6,13 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.PixelCopy
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import android.view.Window
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -29,6 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import tv.arclight.ArcLightApp
 import tv.arclight.MainActivity
+import tv.arclight.Page
 import tv.arclight.Theater
 import tv.arclight.data.*
 import tv.arclight.download.*
@@ -93,6 +99,82 @@ class DetailPreviewInstrumentedTest {
         assertTrue(Color.red(next.getPixel(250, 156)) < 20)
     }
 
+    private fun texture(view: View): TextureView? {
+        if (view is TextureView) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) {
+            texture(view.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    @Test fun detailSheetsKeepTheSameMovingPreview() = runBlocking<Unit> {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as ArcLightApp
+        val prefs = app.sources.state.filterNotNull().first()
+        assumeTrue(prefs.sites.all { it.api.host == "127.0.0.1" })
+        val film = Film("alpha", "样片", UUID.randomUUID().toString(), "测试信号", summary = "简介测试",
+            lines = listOf(Line("HLS", listOf(Episode("第01集", "$base/clip/index.m3u8")))))
+        try {
+            if (!prefs.allowHttp) {
+                app.sources.allowHttp(true)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { it.allowHttp } }
+            }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    window = activity.window
+                    val vm = ViewModelProvider(activity)[Theater::class.java]
+                    vm.select(Choice(film, 0, 0))
+                    vm.open(Page.DETAIL)
+                }
+                fun preview() = texture(window.decorView)
+                var original: TextureView? = null
+                until(10_000) {
+                    scenario.onActivity { original = preview()?.takeIf { it.isAvailable && it.surfaceTexture?.timestamp != 0L } }
+                    original != null
+                }
+                val view = requireNotNull(original)
+                fun timestamp(): Long {
+                    var value = 0L
+                    scenario.onActivity {
+                        assertSame("A sheet must not replace the preview surface", view, preview())
+                        value = requireNotNull(view.surfaceTexture).timestamp
+                    }
+                    return value
+                }
+                fun open(label: String) {
+                    fun click(node: AccessibilityNodeInfo): Boolean {
+                        if (node.contentDescription?.toString() == label || node.text?.toString() == label) {
+                            var button: AccessibilityNodeInfo? = node
+                            while (button != null && !button.isClickable) button = button.parent
+                            return button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                        }
+                        return (0 until node.childCount).any { i -> node.getChild(i)?.let(::click) == true }
+                    }
+                    until { instrumentation.uiAutomation.activeRoot()?.let(::click) == true }
+                }
+                for (label in listOf("影片简介", "下载", "样片   ·   换源")) {
+                    val before = timestamp()
+                    open(label)
+                    until { !window.decorView.hasWindowFocus() }
+                    until { timestamp() > before }
+                    val during = timestamp()
+                    SystemClock.sleep(500)
+                    assertTrue("$label must not pause the preview", timestamp() > during)
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    until { window.decorView.hasWindowFocus() }
+                    assertTrue(timestamp() > during)
+                }
+                assertNull(app.library.get(film.key))
+            }
+        } finally {
+            if (!prefs.allowHttp) {
+                app.sources.allowHttp(false)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { !it.allowHttp } }
+            }
+        }
+    }
+
     @Test fun delayedOnlineAndLocalFramesDoNotBecomeWatchHistory() = runBlocking<Unit> {
         assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ArcLightApp
@@ -130,7 +212,7 @@ class DetailPreviewInstrumentedTest {
                     val vm = ViewModelProvider(activity)[Theater::class.java]
                     activity.setContent {
                         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Magenta)) {
-                            DetailVideo(vm, choice.value, saved.value, position.value, enabled.value, Modifier.matchParentSize())
+                            if (enabled.value) DetailVideo(vm, choice.value, saved.value, position.value, Modifier.matchParentSize())
                         }
                     }
                 }
@@ -142,10 +224,18 @@ class DetailPreviewInstrumentedTest {
                 moving()
                 assertEquals(1, withContext(main) { store.manager.maxParallelDownloads })
                 scenario.moveToState(Lifecycle.State.STARTED)
-                until { !rendering() && still() }
+                // On Nougat takeScreenshot captures the entire display, including
+                // the activity that paused us. Check the app's surface directly.
+                until {
+                    var detached = false
+                    scenario.onActivity { detached = texture(it.window.decorView) == null }
+                    detached && !rendering()
+                }
                 assertEquals(3, withContext(main) { store.manager.maxParallelDownloads })
-                scenario.moveToState(Lifecycle.State.RESUMED)
+                if (android.os.Build.VERSION.SDK_INT >= 26) until { still() }
                 scenario.onActivity { enabled.value = false }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                until { still() && !rendering() }
                 withContext(main) { store.manager.addDownload(request) }
                 val row = withTimeout(15_000) { store.entries.first { it.singleOrNull()?.completed == true }.single() }
                 val threshold = row.copy(state = Download.STATE_DOWNLOADING, percent = 10f)
