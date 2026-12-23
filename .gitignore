@@ -1,0 +1,32 @@
+# Local development tools, credentials, test data and output
+.local/
+.gradle/
+.kotlin/
+**/build/
+local.properties
+keystore.properties
+signing.properties
+.env
+.env.*
+!.env.example
+.idea/
+*.iml
+.DS_Store
+*.jks
+*.keystore
+*.p12
+*.pem
+*.pfx
+*.key
+*.apk
+*.aab
+__pycache__/
+*.pyc
+captures/
+outputs/
+*.local.json
+*source*.json
+# Keep local research, screenshots and validation exports out of Git.
+/docs/
+*.log
+/投影播放器内核与依赖调研.md

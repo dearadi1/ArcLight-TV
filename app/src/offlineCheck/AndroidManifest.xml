@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Install over the debug application on a test device to verify a cold start with no sockets. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+</manifest>

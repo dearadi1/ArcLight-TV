@@ -1,0 +1,74 @@
+package me.dearadi.yingjian.data
+
+import android.content.ContentResolver
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.InputStream
+
+private const val MAX_BYTES = 32 * 1024 * 1024
+private val privateImage = Regex("image-[a-zA-Z0-9-]+[.]img")
+
+/** An imported file has a unique Coil key. Never keep a provider URI or require storage permissions. */
+internal class DeviceWallpaper(private val context: Context, private val store: SiteStore) {
+    private val dir = File(context.noBackupFilesDir, "wallpaper")
+    private val changes = Mutex()
+
+    fun file(name: String): File? = if (privateImage.matches(name)) File(dir, name) else null
+
+    suspend fun importImage(uri: Uri) {
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+        choose(Wallpaper.DEVICE) { requireNotNull(context.contentResolver.openInputStream(uri)) }
+    }
+
+    suspend fun choose(value: Wallpaper, open: (() -> InputStream)? = null) = withContext(Dispatchers.IO) {
+        changes.withLock {
+            val image = if (value == Wallpaper.DEVICE) {
+                dir.mkdirs()
+                File.createTempFile("image-", ".img", dir)
+            } else null
+            var saved = false
+            try {
+                if (image != null) {
+                    requireNotNull(open).invoke().use { input ->
+                        image.outputStream().buffered().use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            var size = 0
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                if (n == -1) break
+                                size += n
+                                require(size <= MAX_BYTES)
+                                output.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    // Validate a small decode before changing the preference. Coil sizes the original
+                    // for the screen and handles its orientation only when it is actually shown.
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(image.path, opts)
+                    require(opts.outWidth > 0 && opts.outHeight > 0 &&
+                        opts.outWidth.toLong() * opts.outHeight <= 100_000_000)
+                    opts.inJustDecodeBounds = false
+                    opts.inSampleSize = 1
+                    while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512)
+                        opts.inSampleSize *= 2
+                    requireNotNull(BitmapFactory.decodeFile(image.path, opts)).recycle()
+                }
+                store.wallpaper(value, image?.name.orEmpty())
+                saved = true
+                dir.listFiles()?.filter { it != image && privateImage.matches(it.name) }?.forEach { it.delete() }
+            } finally {
+                if (!saved) image?.delete()
+            }
+        }
+    }
+}
