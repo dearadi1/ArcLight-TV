@@ -16,13 +16,20 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
+import tv.arclight.ArcLightApp
 import tv.arclight.R
+import tv.arclight.data.artSize
 import tv.arclight.data.Wallpaper
 import java.io.File
 
@@ -57,7 +64,20 @@ internal fun WallpaperSurface(wallpaper: Wallpaper, modifier: Modifier = Modifie
     val scene = scenes.getValue(wallpaper)
     val thumb = painterResource(scene.thumb)
     val model = if (wallpaper == Wallpaper.DEVICE) LocalDeviceWallpaper.current ?: scene.wide else scene.wide
-    AsyncImage(model, null, modifier.drawWithCache {
+    val context = LocalContext.current
+    // An asynchronously discovered physical display mode must never replace the
+    // wallpaper bitmap underneath an in-flight poster. Only the actual window matters.
+    val window = LocalWindowInfo.current.containerSize
+    val request = remember(context, model, window) {
+        val profile = (context.applicationContext as ArcLightApp).profile
+        val size = artSize(0, 0, window.width, window.height)?.let(profile::artwork)
+        if (size == null || !profile.limited) model
+        else ImageRequest.Builder(context).data(model)
+            .size(if (window.height > window.width) size.height else size.width,
+                if (window.height > window.width) size.width else size.height)
+            .scale(Scale.FIT).precision(Precision.EXACT).build()
+    }
+    AsyncImage(request, null, modifier.drawWithCache {
         val side = sceneShade()
         val bottom = lowerShade()
         onDrawWithContent {

@@ -11,8 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.io.IOException
 
 private val subjectPattern = Regex("[1-9][0-9]{3,11}")
 internal fun validSubjectId(value: String) = subjectPattern.matches(value)
@@ -153,7 +152,9 @@ internal fun File.replaceAtomically(text: String) {
     val temp = File.createTempFile("arc-", ".tmp", directory)
     try {
         temp.writeText(text)
-        Files.move(temp.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        // Same directory, same filesystem. Android's rename replaces the old file atomically
+        // even on API 24–25. Never delete a valid snapshot before the replacement succeeds.
+        if (!temp.renameTo(this)) throw IOException("Could not replace cache entry")
     } finally {
         temp.delete()
     }

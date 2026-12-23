@@ -11,7 +11,7 @@ android {
     defaultConfig {
         // Keep the installed app and its private data accessible across upgrades.
         applicationId = "me.dearadi.yingjian"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 36
         versionCode = 19
         versionName = "0.7.12"
@@ -24,6 +24,7 @@ android {
         buildConfig = true
     }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -44,6 +45,7 @@ android {
 ksp { arg("room.schemaLocation", file("schemas").path) }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.animation:animation")

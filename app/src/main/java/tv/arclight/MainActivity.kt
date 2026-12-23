@@ -52,7 +52,9 @@ class MainActivity : ComponentActivity() {
         WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
         val downloads = intent.getBooleanExtra("downloads", false)
         if (downloads) theater.open(Page.SAVED)
-        launch.active = savedInstanceState == null && !downloads && ValueAnimator.areAnimatorsEnabled()
+        launch.active = savedInstanceState == null && !downloads && if (Build.VERSION.SDK_INT >= 26)
+            ValueAnimator.areAnimatorsEnabled() else android.provider.Settings.Global.getFloat(
+                contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         setContent { MaterialTheme { TheaterScreen(theater, launch, onExit = ::finish) } }
     }
 
@@ -112,13 +114,13 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
 
     val tabs = remember { TabNavigation() }
     val travel = remember { Travel() }
-    val motion = config?.reducedMotion != true
+    val motion = !(config?.reducedMotion ?: vm.app.profile.limited)
     val intro = launch.takeIf { it.active && motion && vm.page == Page.HOME }
     // Fetch chart data from the outset. Only inflate the heavy home shelves
     // once the complete wordmark is stationary, before it moves into the bar.
     if (vm.page == Page.HOME) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshCharts() }
     val reveal = intro != null && !intro.prepareHome
-    if (intro == null && launch.active) SideEffect { launch.active = false }
+    if (config != null && intro == null && launch.active) SideEffect { launch.active = false }
     CompositionLocalProvider(LocalDownload provides startDownload, LocalMotion provides motion,
         LocalTravel provides travel, LocalTabs provides tabs, LocalCardMenu provides cards,
         LocalTop provides vm.page.takeUnless { it == Page.DETAIL || it == Page.PLAYER }?.let(tabs::tab),
@@ -144,7 +146,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                 compositingStrategy = CompositingStrategy.Offscreen
                 alpha = intro.homeAlpha
             }
-            val softened = if (confirmExit) Modifier.blur(7.dp) else Modifier
+            val softened = if (confirmExit && !vm.app.profile.limited) Modifier.blur(7.dp) else Modifier
             Box(Modifier.matchParentSize().then(pageLayer).then(softened)) {
                 if (!reveal && vm.page != Page.PLAYER && settings != null) {
                     WallpaperSurface(settings.wallpaper, Modifier.matchParentSize())

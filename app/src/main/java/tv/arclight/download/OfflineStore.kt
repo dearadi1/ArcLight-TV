@@ -81,7 +81,8 @@ class OfflineStore(private val app: ArcLightApp) {
     private val directory = File(app.noBackupFilesDir, "media")
     private val cache = SimpleCache(directory, NoOpCacheEvictor(), database)
     private val index = DefaultDownloadIndex(database)
-    private val pools = EpisodePools(app.sources.state.value?.downloadThreads ?: DEFAULT_THREADS)
+    private val initialThreads = app.sources.state.value?.downloadThreads ?: app.profile.defaults.downloadThreads
+    private val pools = EpisodePools(initialThreads)
     private val meters = mutableMapOf<String, DownloadSpeed>()
     private val service = OfflineService::class.java
     private val pending = mutableMapOf<String, DownloadRequest>()
@@ -105,7 +106,7 @@ class OfflineStore(private val app: ArcLightApp) {
     private var watching = false
     private var priorityId: String? = null
     private var previewOwner: Any? = null
-    internal var effectiveThreads = app.sources.state.value?.downloadThreads ?: DEFAULT_THREADS
+    internal var effectiveThreads = initialThreads
         private set
     private fun availableBytes() = StatFs(app.noBackupFilesDir.path).availableBytes
 
@@ -213,7 +214,8 @@ class OfflineStore(private val app: ArcLightApp) {
 
     private fun applyLimits() {
         val preferences = app.sources.state.value
-        effectiveThreads = if (watching) DEFAULT_THREADS else preferences?.downloadThreads ?: DEFAULT_THREADS
+        val configured = preferences?.downloadThreads ?: initialThreads
+        effectiveThreads = if (watching) app.profile.playbackThreads(configured) else configured
         pools.resize(effectiveThreads)
         manager.maxParallelDownloads = if (watching) 1 else preferences?.downloadEpisodes ?: 1
         if (BuildConfig.DEBUG) Log.i("ArcLight", "event=download_limits playing=$watching " +

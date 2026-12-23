@@ -1,6 +1,6 @@
 # Android 应用
 
-业务源码位于 `app/src/main/java/tv/arclight/`。应用支持 Android 8.0（API 26）及以上，调用较新的系统 API 时检查版本兼容性。升级时保留应用标识 `me.dearadi.yingjian` 和原签名。
+业务源码位于 `app/src/main/java/tv/arclight/`。应用支持 Android 7.0（API 24）及以上，调用较新的系统 API 时检查版本兼容性。升级时保留应用标识 `me.dearadi.yingjian` 和原签名。
 
 ## 先确定状态归谁管理
 

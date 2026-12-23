@@ -91,7 +91,10 @@ class WatchedExitTest {
         } finally {
             withContext(main) { requests.forEach { store.manager.removeDownload(it.id) } }
             setting(original.removeWatchedOnExit)
-            if (!original.allowHttp) app.sources.allowHttp(false)
+            if (!original.allowHttp) {
+                app.sources.allowHttp(false)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { !it.allowHttp } }
+            }
             complete(0)
         }
     }

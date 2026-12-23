@@ -48,6 +48,11 @@ class BackdropInstrumentedTest {
     private fun pixel(window: Window, horizontal: Int = 90): Int {
         val x = window.decorView.width * horizontal / 100
         val y = window.decorView.height / 3
+        if (android.os.Build.VERSION.SDK_INT < 26) {
+            // PixelCopy's Window overload was added in O. The test activity is immersive.
+            val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            return try { screen.getPixel(x, y) } finally { screen.recycle() }
+        }
         val image = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         val done = CountDownLatch(1)
         var status = -1
@@ -182,7 +187,9 @@ class BackdropInstrumentedTest {
                     }
                 }
                 until(window) { Color.red(it) > 245 && Color.green(it) < 5 }
-                if (motion) SystemClock.sleep(400)
+                // On Nougat the screenshot includes the system's activity transition,
+                // which can still brighten the first sample even with app motion disabled.
+                if (motion || android.os.Build.VERSION.SDK_INT < 26) SystemClock.sleep(400)
                 val before = pixel(window)
                 scenario.onActivity { state.value = CinemaArt.Pending }
                 repeat(6) { SystemClock.sleep(105); assertEquals(before, pixel(window)) }

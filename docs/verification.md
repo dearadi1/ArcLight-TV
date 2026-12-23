@@ -1,6 +1,6 @@
 # 弧光 0.7.12 验证记录
 
-2026 年 12 月 22 日。应用标识 `me.dearadi.yingjian`，版本号 19。首页的退出确认使用独立卡片。播放页的返回和暂停逻辑沿用 [0.7.11 的按键规则](archive/0.7.11/player-remote.md)。上一版的测试记录见 [0.7.11](archive/0.7.11/verification.md)。
+2026 年 12 月 22 日。应用标识 `me.dearadi.yingjian`，版本号 19。首页的退出确认使用独立卡片。播放页的返回和暂停逻辑沿用 [0.7.11 的按键规则](archive/0.7.11/player-remote.md)。上一版的测试记录见 [0.7.11](archive/0.7.11/verification.md)。当前源码的适配验证另见[多设备适配与验证](adaptive.md)。
 
 ## 公开版本
 
