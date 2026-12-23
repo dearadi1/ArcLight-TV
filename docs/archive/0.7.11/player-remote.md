@@ -61,4 +61,4 @@
 - [简略暂停](evidence/pausedvideo.png) · [完整暂停](evidence/pausedbar.png) · [退出确认](evidence/exit.png)
 - [片头与片尾](evidence/marks.png)
 
-以上画面来自签名包在 Android 13 模拟器播放的自制样片。实现见 [PlayerPage.kt](../../../app/src/main/java/me/dearadi/yingjian/ui/PlayerPage.kt)、[PlayerControls.kt](../../../app/src/main/java/me/dearadi/yingjian/ui/PlayerControls.kt) 和 [SeekPreview.kt](../../../app/src/main/java/me/dearadi/yingjian/ui/SeekPreview.kt)。旧版分歧见 [0.7.10 操作对照](../0.7.10/player-remote.md)。
+以上画面来自签名包在 Android 13 模拟器播放的自制样片。实现见 [PlayerPage.kt](../../../app/src/main/java/tv/arclight/ui/PlayerPage.kt)、[PlayerControls.kt](../../../app/src/main/java/tv/arclight/ui/PlayerControls.kt) 和 [SeekPreview.kt](../../../app/src/main/java/tv/arclight/ui/SeekPreview.kt)。旧版分歧见 [0.7.10 操作对照](../0.7.10/player-remote.md)。

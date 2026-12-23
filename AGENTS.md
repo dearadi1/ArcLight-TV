@@ -8,10 +8,10 @@
 
 | 任务 | 指引 |
 | --- | --- |
-| 片源、匹配、榜单、图片、收藏和历史 | [data](app/src/main/java/me/dearadi/yingjian/data/AGENTS.md) |
-| 离线队列、缓存、边下边播、删除 | [download](app/src/main/java/me/dearadi/yingjian/download/AGENTS.md) |
-| Media3、卡顿换源、片头片尾、静音预览 | [playback](app/src/main/java/me/dearadi/yingjian/playback/AGENTS.md) |
-| Compose、遥控器、焦点、背景和动画 | [ui](app/src/main/java/me/dearadi/yingjian/ui/AGENTS.md) |
+| 片源、匹配、榜单、图片、收藏和历史 | [data](app/src/main/java/tv/arclight/data/AGENTS.md) |
+| 离线队列、缓存、边下边播、删除 | [download](app/src/main/java/tv/arclight/download/AGENTS.md) |
+| Media3、卡顿换源、片头片尾、静音预览 | [playback](app/src/main/java/tv/arclight/playback/AGENTS.md) |
+| Compose、遥控器、焦点、背景和动画 | [ui](app/src/main/java/tv/arclight/ui/AGENTS.md) |
 | 模拟器测试、样片及资源生成 | [androidTest](app/src/androidTest/AGENTS.md) · [tools](tools/AGENTS.md) |
 
 ## 分支命名与推送

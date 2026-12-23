@@ -5,15 +5,17 @@ plugins {
 }
 
 android {
-    namespace = "me.dearadi.yingjian"
+    namespace = "tv.arclight"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
+        // Keep the installed app and its private data accessible across upgrades.
         applicationId = "me.dearadi.yingjian"
         minSdk = 26
         targetSdk = 36
         versionCode = 19
         versionName = "0.7.12"
+        testApplicationId = "tv.arclight.test"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
