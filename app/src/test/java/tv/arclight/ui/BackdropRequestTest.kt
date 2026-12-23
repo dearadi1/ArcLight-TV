@@ -77,6 +77,16 @@ class BackdropRequestTest {
         assertEquals(request, home(ready, film.copy(poster = "new")))
     }
 
+    @Test fun portraitPrefersTheMatchedPosterAndRotationReframesEvenASingleStill() {
+        val ready = CinemaArt.Found(images)
+        fun vertical(art: CinemaArt) = backdropRequest(film, art, display, detail = false, home = true, portrait = true)
+        val sized = images.forDisplay(display)
+        assertEquals(listOf(BackdropImage(sized.poster, true), BackdropImage(sized.wide, false),
+            BackdropImage(film.backdrop, false)), vertical(ready)!!.images)
+        assertNotEquals(home(CinemaArt.Missing), vertical(CinemaArt.Missing))
+        assertEquals(listOf(BackdropImage(film.backdrop, false)), vertical(CinemaArt.Missing)!!.images)
+    }
+
     @Test fun aSlowDecodeNeverPublishesAnIntermediateImage() = runBlocking {
         val decoded = CompletableDeferred<String>()
         val changes = mutableListOf("previous")

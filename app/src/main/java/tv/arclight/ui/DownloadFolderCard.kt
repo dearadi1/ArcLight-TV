@@ -87,8 +87,9 @@ private fun FolderArt(tint: Color, focused: Boolean) {
 
 @Composable
 internal fun DownloadFolderCard(
-    folder: DownloadFolder, rows: List<SavedItem>, modifier: Modifier = Modifier, open: () -> Unit,
+    folder: DownloadFolder, rows: List<SavedItem>, modifier: Modifier, open: () -> Unit, options: () -> List<CardOption>,
 ) {
+    val narrow = LocalLayout.current.narrow
     val completed = rows.count { it.completed }
     val total = rows.size
     val running = rows.filter { it.state == Download.STATE_DOWNLOADING }
@@ -129,12 +130,12 @@ internal fun DownloadFolderCard(
     }
     Tile(modifier.fillMaxWidth().height(111.dp).semantics { contentDescription = "${folder.title}，下载文件夹" },
         radius = 18.dp, color = GlassCardFill, focusColor = GlassCardFocus,
-        zoom = 1.025f, reflective = true, click = open) { focused ->
-        Row(Modifier.fillMaxSize().padding(horizontal = 17.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        zoom = 1.025f, reflective = true, options = options, click = open) { focused ->
+        Row(Modifier.fillMaxSize().padding(horizontal = if (narrow) 10.dp else 17.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (narrow) 9.dp else 16.dp)) {
             val film = rows.first().meta.film()
             HighlightFilm(film, focused)
-            Box(Modifier.size(84.dp, 85.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(if (narrow) 62.dp else 84.dp, 85.dp), contentAlignment = Alignment.Center) {
                 if (film.poster.isEmpty()) {
                     FolderArt(tint, focused)
                 } else {
@@ -160,7 +161,7 @@ internal fun DownloadFolderCard(
                     Progress(percent / 100f, Modifier.height(3.dp), Accent)
                 }
             }
-            Symbol(Mark.CHEVRON, if (focused) Ink else Muted, 17.dp)
+            if (!narrow) Symbol(Mark.CHEVRON, if (focused) Ink else Muted, 17.dp)
         }
     }
 }

@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -33,6 +35,8 @@ import tv.arclight.download.*
 
 @Composable
 fun Downloads(vm: Theater, items: List<SavedItem>) {
+    val layout = LocalLayout.current
+    val stacked = layout.contentWidth < 565.dp
     val settings by vm.sources.collectAsStateWithLifecycle()
     val count = settings?.downloadThreads ?: DEFAULT_THREADS
     val episodes = settings?.downloadEpisodes ?: DEFAULT_EPISODES
@@ -76,29 +80,37 @@ fun Downloads(vm: Theater, items: List<SavedItem>) {
             val rows = selected?.indices?.map(items::get).orEmpty()
             val showActions = rows.size > 1 && vm.queueText.isBlank() && rows.none { it.busy }
             val shortcuts = if (showActions && rows.any { it.canPause || it.canResume }) toggle else header
-            Row(Modifier.fillMaxWidth().height(43.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                if (selected == null) {
+            val summary: @Composable RowScope.() -> Unit = {
+                val label = if (selected == null) {
                     val used by vm.offline.used.collectAsStateWithLifecycle()
                     val free by vm.offline.free.collectAsStateWithLifecycle()
+                    if (items.isEmpty()) "" else "已用 ${bytes(used)}  /  可用 ${bytes(free)}"
+                } else "已下载 ${rows.count { it.completed }}/${rows.size}  ·  ${bytes(rows.sumOf { it.bytes })}"
+                if (label.isNotBlank()) Label(label, if (stacked) 13 else 14, Secondary,
+                    modifier = if (stacked) Modifier.weight(1f) else Modifier)
+                if (showActions && selected != null) FolderActions(vm, selected, rows, control, header, toggle)
+                if (vm.queueText.isNotBlank()) {
+                    Action(vm.queueText + "  ·  停止", Mark.CLOSE, control, small = true, iconOnly = stacked) { vm.cancelQueue() }
+                }
+            }
+            Row(Modifier.fillMaxWidth().height(43.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (stacked) 8.dp else 13.dp)) {
+                if (selected == null) {
                     Label("离线下载", 25, bold = true, modifier = Modifier.weight(1f))
-                    if (items.isNotEmpty()) Label("已用 ${bytes(used)}  /  可用 ${bytes(free)}", 14, Secondary)
                 } else {
                     IconAction("返回下载", Mark.BACK, control.focusRequester(header), small = true) { vm.leaveFolder() }
                     val film = rows.first().meta.film()
                     HighlightFilm(film, selected = true)
-                    OriginalPoster(film.poster, Modifier.size(29.dp, 41.dp).clip(RoundedCornerShape(4.dp)))
-                    Label(selected.title, 23, bold = true, modifier = Modifier.weight(1f))
-                    Label("已下载 ${rows.count { it.completed }}/${rows.size}  ·  ${bytes(rows.sumOf { it.bytes })}", 14, Secondary)
-                    if (showActions) FolderActions(vm, selected, rows, control, header, toggle)
+                    if (!stacked) OriginalPoster(film.poster, Modifier.size(29.dp, 41.dp).clip(RoundedCornerShape(4.dp)))
+                    Label(selected.title, if (stacked) 19 else 23, bold = true, modifier = Modifier.weight(1f))
                 }
-                if (vm.queueText.isNotBlank()) {
-                    Action(vm.queueText + "  ·  停止", Mark.CLOSE, control, small = true) { vm.cancelQueue() }
-                }
+                if (!stacked) summary()
                 IconAction("下载设置", Mark.ADJUST, control.focusAt(header, selected == null), small = true) {
                     adjusting = true
                 }
             }
+            if (stacked) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp), content = summary)
             Spacer(Modifier.height(9.dp))
             CompositionLocalProvider(LocalTop provides header) {
                 Box(Modifier.fillMaxSize().focusRequester(body)) {
@@ -115,26 +127,28 @@ fun Downloads(vm: Theater, items: List<SavedItem>) {
     }
     if (adjusting) Sheet("下载设置", { adjusting = false }, 515.dp) {
         val current = rememberInitialFocus()
-        Label("同时下载", 16, Secondary, true)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            episodeOptions.forEach { value ->
-                Action("$value 集", if (value == episodes) Mark.CHECK else null,
-                    Modifier.weight(1f).focusAt(current, value == episodes), chosen = value == episodes, keepLabel = true) {
-                    vm.downloadEpisodes(value)
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Label("同时下载", 16, Secondary, true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                episodeOptions.forEach { value ->
+                    Action("$value 集", if (value == episodes && !layout.narrow) Mark.CHECK else null,
+                        Modifier.weight(1f).focusAt(current, value == episodes), chosen = value == episodes, keepLabel = true) {
+                        vm.downloadEpisodes(value)
+                    }
                 }
             }
-        }
-        Label("单集线程数", 16, Secondary, true)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            threadOptions.forEach { value ->
-                Action(value.toString(), if (value == count) Mark.CHECK else null,
-                    Modifier.weight(1f), chosen = value == count, keepLabel = true) {
-                    vm.downloadThreads(value)
+            Label("单集线程数", 16, Secondary, true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                threadOptions.forEach { value ->
+                    Action(value.toString(), if (value == count && !layout.narrow) Mark.CHECK else null,
+                        Modifier.weight(1f), chosen = value == count, keepLabel = true) {
+                        vm.downloadThreads(value)
+                    }
                 }
             }
+            val clean = settings?.removeWatchedOnExit == true
+            SettingRow("退出时自动删除已看完的文件夹", clean) { vm.removeWatchedOnExit(!clean) }
         }
-        val clean = settings?.removeWatchedOnExit == true
-        SettingRow("退出时自动删除已看完的文件夹", clean) { vm.removeWatchedOnExit(!clean) }
     }
 }
 
@@ -142,13 +156,14 @@ fun Downloads(vm: Theater, items: List<SavedItem>) {
 private fun FolderGrid(vm: Theater, folders: List<DownloadFolder>, items: List<SavedItem>) {
     val restore = remember { vm.focusedFolder }
     val index = folders.indexOfFirst { it.key == restore }.coerceAtLeast(0)
-    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = index / 2 * 2)
+    val columns = LocalLayout.current.folders
+    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = index / columns * columns)
     OnJumpToTop {
         vm.focusedFolder = ""
         grid.requestScrollToItem(0)
     }
     val focus = rememberInitialFocus()
-    LazyVerticalGrid(GridCells.Fixed(2), state = grid, modifier = Modifier.fillMaxSize(),
+    LazyVerticalGrid(GridCells.Fixed(columns), state = grid, modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(8.dp, 10.dp, 8.dp, 28.dp),
         horizontalArrangement = Arrangement.spacedBy(19.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         itemsIndexed(folders, key = { _, folder -> folder.key }) { i, folder ->
@@ -156,14 +171,13 @@ private fun FolderGrid(vm: Theater, folders: List<DownloadFolder>, items: List<S
             val open = { vm.enterFolder(folder.key) }
             val target = Modifier.focusAt(focus, index == i)
                 .onFocusChanged { if (it.isFocused) vm.focusedFolder = folder.key }
-                .cardOptions(open) {
-                    val unit = if (folder.numbered) "集" else "项"
-                    listOf(CardOption("删除文件夹", Mark.TRASH, danger = true,
-                        confirmation = "删除 ${rows.size} $unit") {
-                        vm.deleteFolder(folder.key, rows)
-                    })
-                }
-            DownloadFolderCard(folder, rows, if (i < 2) target.upToTabs() else target, open)
+            DownloadFolderCard(folder, rows, if (i < columns) target.upToTabs() else target, open) {
+                val unit = if (folder.numbered) "集" else "项"
+                listOf(CardOption("删除文件夹", Mark.TRASH, danger = true,
+                    confirmation = "删除 ${rows.size} $unit") {
+                    vm.deleteFolder(folder.key, rows)
+                })
+            }
         }
     }
 }
@@ -205,6 +219,7 @@ private fun EpisodeList(
             ?: rows.firstOrNull { it.canResume && it.bytes > 0 }
             ?: rows.firstOrNull { !it.busy }
     }
+    val stacked = LocalLayout.current.contentWidth < 555.dp
     var targetId by remember { mutableStateOf(initial?.request?.id) }
     var revision by remember { mutableIntStateOf(0) }
     val target = rows.indexOfFirst { it.request.id == targetId }
@@ -226,7 +241,7 @@ private fun EpisodeList(
                 onDispose { if (lastRow.value === primary) lastRow.value = null }
             }
             // Keep vertical navigation on the primary action as the set of controls changes.
-            Row(Modifier.fillMaxWidth().onFocusChanged {
+            val group = Modifier.fillMaxWidth().onFocusChanged {
                 if (it.hasFocus && !item.busy) {
                     vm.focusedDownload = item.request.id
                     lastRow.value = primary
@@ -237,21 +252,23 @@ private fun EpisodeList(
                             requestedFocusDirection == FocusDirection.Down)) primary.requestFocus()
                 }
             }
-                .focusGroup().glass(17.dp, Color(0x9C11121B), .61f).padding(horizontal = 17.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                .focusGroup().glass(17.dp, Color(0x9C11121B), .61f).padding(horizontal = 13.dp, vertical = 13.dp)
+            val description: @Composable (Modifier) -> Unit = { placement ->
+                Column(placement, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Label(item.meta.label, 17, bold = true)
                     Label("${item.meta.source}  ·  ${item.meta.line}  ·  ${bytes(item.bytes)}", 13, Secondary)
                     if (!item.completed && !item.damaged && item.percent >= 0f) {
                         Progress(item.percent / 100f, Modifier.height(3.dp), Accent)
                     }
                 }
-                if (item.speed > 0) Label("${bytes(item.speed)}/s", 14, Accent, true)
+            }
+            val actions: @Composable RowScope.() -> Unit = {
+                if (item.speed > 0) Label("${bytes(item.speed)}/s", if (stacked) 12 else 14, Accent, true)
                 Label(item.status, 14, when {
                     item.completed -> Accent
                     item.damaged || item.state == Download.STATE_FAILED -> Warn
                     else -> Secondary
-                }, true)
+                }, true, modifier = if (stacked) Modifier.weight(1f) else Modifier)
                 if (!item.busy) {
                     val (text, icon) = when {
                         item.damaged -> "修复" to Mark.REFRESH
@@ -262,7 +279,7 @@ private fun EpisodeList(
                         else -> "暂停" to Mark.PAUSE
                     }
                     Action(text, icon, if (i == 0) main.upToTabs() else main, small = true,
-                        iconOnly = icon == Mark.PAUSE || (icon == Mark.PLAY && !item.streaming)) {
+                        iconOnly = stacked || icon == Mark.PAUSE || (icon == Mark.PLAY && !item.streaming)) {
                         when {
                             item.damaged -> confirm = item to true
                             item.playable -> vm.playSaved(item)
@@ -274,9 +291,22 @@ private fun EpisodeList(
                         IconAction("暂停下载", Mark.PAUSE, small = true) { vm.offline.pause(item) }
                     }
                     if (item.completed || item.canResume) {
-                        Action(if (item.completed) "修复" else "刷新地址", Mark.REFRESH, small = true) { confirm = item to true }
+                        Action(if (item.completed) "修复" else "刷新地址", Mark.REFRESH, small = true, iconOnly = stacked) { confirm = item to true }
                     }
-                    Action("删除", Mark.TRASH, small = true, caution = true) { confirm = item to false }
+                    Action("删除", Mark.TRASH, small = true, caution = true, iconOnly = stacked) { confirm = item to false }
+                }
+            }
+            if (stacked) {
+                Column(group, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    description(Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp), content = actions)
+                }
+            } else {
+                Row(group, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                    description(Modifier.weight(1f))
+                    actions()
                 }
             }
         }

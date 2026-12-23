@@ -4,9 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +53,15 @@ internal fun DetailVideo(
             // The GL output holds its last frame after the decoder releases.
             // Let the poster fade back in when a clip ends or playback fails.
             if (!session.finished || opacity.value > .001f) {
+                val layout = LocalLayout.current
+                val placement = if (layout.portrait) Modifier
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = layout.previewTop).height(layout.previewHeight)
+                    else Modifier.fillMaxHeight(.765f)
                 Box(modifier.graphicsLayer { alpha = opacity.value }.background(Night)) {
-                    AndroidView(factory = { previewSurface(it, session) },
-                        modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth().fillMaxHeight(.765f))
+                    AndroidView(factory = { PreviewSurface(it, session, vm.app.profile.limited) },
+                        update = { it.portrait = layout.portrait },
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().then(placement))
                 }
             }
         }

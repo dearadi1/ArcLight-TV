@@ -29,4 +29,12 @@ class PreviewPlacementTest {
         assertEquals(0f to 1f, previewPlacement(0f, 1.85f))
         assertTrue(PREVIEW_DELAY_MS in 1000..2000)
     }
+
+    @Test fun phoneVideoIsCenteredOverTheTitleWhateverTheStreamShape() {
+        for (aspect in listOf(9f / 16, 4f / 3, 16f / 9, 2.4f)) {
+            val (left, width) = previewPlacement(16f / 9, aspect, portrait = true)
+            assertEquals(.5f, left + width / 2, .0001f)
+            assertEquals(aspect, width * 16 / 9, .0001f)
+        }
+    }
 }

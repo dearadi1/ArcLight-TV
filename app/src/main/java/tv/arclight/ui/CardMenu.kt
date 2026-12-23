@@ -5,6 +5,9 @@ import android.view.ViewConfiguration
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -17,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -84,6 +88,14 @@ internal class CardMenuState(private val scope: CoroutineScope) {
 
     fun placed(card: Any, coordinates: LayoutCoordinates) {
         if (owner === card && showing) anchor = coordinates.boundsInRoot()
+    }
+
+    fun touch(card: Any, bounds: Rect, choices: List<CardOption>) {
+        if (bounds.isEmpty || choices.isEmpty()) return
+        dismiss()
+        owner = card
+        anchor = bounds
+        options = choices
     }
 
     fun press(
@@ -176,7 +188,9 @@ internal class CardMenuState(private val scope: CoroutineScope) {
 private class CardAnchor { var coordinates: LayoutCoordinates? = null }
 
 @Composable
-internal fun Modifier.cardOptions(click: () -> Unit, choices: () -> List<CardOption>): Modifier {
+internal fun Modifier.cardOptions(
+    interactions: MutableInteractionSource?, click: () -> Unit, choices: () -> List<CardOption>,
+): Modifier {
     val menu = LocalCardMenu.current
     val card = remember { CardAnchor() }
     val latest by rememberUpdatedState(choices)
@@ -190,6 +204,12 @@ internal fun Modifier.cardOptions(click: () -> Unit, choices: () -> List<CardOpt
                 card.coordinates?.takeIf { it.isAttached }?.boundsInRoot()
             }, click) { latest() }
         }
+        // A single recognizer owns touch, including cancellation when a shelf scrolls.
+        // Key events are still captured above so a held centre key never selects a command.
+        .combinedClickable(interactionSource = interactions, indication = null, onClick = click,
+            onLongClickLabel = "更多选项", onLongClick = {
+                card.coordinates?.takeIf { it.isAttached }?.let { menu.touch(card, it.boundsInRoot(), latest()) }
+            })
 }
 
 @Composable
@@ -199,6 +219,7 @@ internal fun CardMenuOverlay(menu: CardMenuState) {
     val reveal = remember { Animatable(if (motion) 0f else 1f) }
     LaunchedEffect(Unit) { if (motion) reveal.animateTo(1f, tween(145, easing = LinearOutSlowInEasing)) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().pointerInput(menu) { detectTapGestures { menu.dismiss() } })
         val rect = menu.anchor
         val width = 158.dp
         val height = 10.dp + 40.dp * menu.options.size + 2.dp * (menu.options.size - 1)

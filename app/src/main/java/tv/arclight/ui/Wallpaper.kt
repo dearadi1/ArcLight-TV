@@ -64,6 +64,8 @@ internal fun WallpaperSurface(wallpaper: Wallpaper, modifier: Modifier = Modifie
     val scene = scenes.getValue(wallpaper)
     val thumb = painterResource(scene.thumb)
     val model = if (wallpaper == Wallpaper.DEVICE) LocalDeviceWallpaper.current ?: scene.wide else scene.wide
+    val layout = LocalLayout.current
+    val portrait = layout.height > layout.width
     val context = LocalContext.current
     // An asynchronously discovered physical display mode must never replace the
     // wallpaper bitmap underneath an in-flight poster. Only the actual window matters.
@@ -78,8 +80,9 @@ internal fun WallpaperSurface(wallpaper: Wallpaper, modifier: Modifier = Modifie
             .scale(Scale.FIT).precision(Precision.EXACT).build()
     }
     AsyncImage(request, null, modifier.drawWithCache {
-        val side = sceneShade()
-        val bottom = lowerShade()
+        val side = if (portrait) Brush.horizontalGradient(listOf(Color(0x5105060A), Color.Transparent)) else sceneShade()
+        val bottom = if (portrait) Brush.verticalGradient(0f to Color(0x8E050609), .17f to Color.Transparent,
+            .30f to Color(0x2F08090C), .49f to Color(0xBC08090C), .78f to Night) else lowerShade()
         onDrawWithContent {
             drawContent()
             drawRect(side)
@@ -120,6 +123,9 @@ internal fun WallpaperPicker(current: Wallpaper, close: () -> Unit, choose: (Wal
         RemoteInput()
         CompositionLocalProvider(LocalAutoFocus provides true) {
             val initial = rememberInitialFocus()
+            val layout = LocalLayout.current
+            val stacked = layout.portrait || layout.narrow && !layout.short
+            val spacing = if (layout.compact) 10.dp else 15.dp
             var preview by remember { mutableStateOf(current) }
             val motion = LocalMotion.current
             Box(Modifier.fillMaxSize().background(Night)) {
@@ -128,28 +134,31 @@ internal fun WallpaperPicker(current: Wallpaper, close: () -> Unit, choose: (Wal
                     val target = if (image == Wallpaper.DEVICE && LocalDeviceWallpaper.current == null) current else image
                     WallpaperSurface(target, Modifier.fillMaxSize())
                 }
-                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(horizontal = Edge).padding(bottom = 40.dp)) {
+                Column(Modifier.align(Alignment.BottomStart).safeDrawingPadding()
+                    .padding(horizontal = Edge).padding(bottom = if (layout.compact) 20.dp else 40.dp)
+                    .widthIn(max = if (stacked) 610.dp else 1250.dp).fillMaxWidth()) {
                     Label("默认背景", 15, Secondary, true)
-                    Label(scenes.getValue(preview).name, 34, bold = true)
-                    Spacer(Modifier.height(21.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                        for ((item, scene) in scenes) {
-                            val applied = item == current
-                            Tile(Modifier.weight(1f).aspectRatio(16f / 9).focusAt(initial, applied)
-                                .onFocusChanged { if (it.isFocused) preview = item }
-                                .semantics { contentDescription = scene.name; selected = applied },
-                                radius = 12.dp, zoom = 1.055f, click = { choose(item) }) {
-                                if (item != Wallpaper.DEVICE || applied) SceneThumbnail(item, Modifier.matchParentSize())
-                                if (item == Wallpaper.DEVICE) {
-                                    Box(Modifier.matchParentSize().glass(12.dp, GlassCardFill), Alignment.Center) {
-                                        Symbol(Mark.FOLDER, Ink, 30.dp)
+                    Label(scenes.getValue(preview).name, if (layout.short) 23 else 34, bold = true)
+                    for (group in scenes.entries.chunked(if (stacked) 3 else 6)) {
+                        Spacer(Modifier.height(spacing))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                            for ((item, scene) in group) {
+                                val applied = item == current
+                                Tile(Modifier.weight(1f).aspectRatio(if (stacked) 1.25f else 16f / 9).focusAt(initial, applied)
+                                    .onFocusChanged { if (it.isFocused) preview = item }
+                                    .semantics { contentDescription = scene.name; selected = applied },
+                                    radius = 12.dp, zoom = 1.055f, click = { choose(item) }) {
+                                    if (item != Wallpaper.DEVICE || applied) SceneThumbnail(item, Modifier.matchParentSize())
+                                    if (item == Wallpaper.DEVICE) {
+                                        Box(Modifier.matchParentSize().glass(12.dp, GlassCardFill), Alignment.Center) {
+                                            Symbol(Mark.FOLDER, Ink, 30.dp)
+                                        }
                                     }
-                                }
-                                if (applied) {
-                                    Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(22.dp)
-                                        .background(Ink, Pill), Alignment.Center) {
-                                        Symbol(Mark.CHECK, OnLight, 15.dp)
+                                    if (applied) {
+                                        Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(22.dp)
+                                            .background(Ink, Pill), Alignment.Center) {
+                                            Symbol(Mark.CHECK, OnLight, 15.dp)
+                                        }
                                     }
                                 }
                             }

@@ -110,7 +110,7 @@ private fun NowPlaying(c: Playback) {
             OriginalPoster(film.poster, Modifier.size(36.dp, 51.dp).clip(RoundedCornerShape(5.dp)), localOnly = local != null)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Label(film.title, 25, Ink, true)
+            Label(film.title, if (LocalLayout.current.compact) 19 else 25, Ink, true)
             val source = when {
                 local?.completed == true -> "离线"
                 local != null -> local.status.replace("下载中", "边下边播")
@@ -135,33 +135,49 @@ private fun NowPlaying(c: Playback) {
 @Composable
 internal fun PlayerControls(
     c: Playback, seeker: SeekPreview, active: Boolean, modifier: Modifier,
-    open: (PlayerPane) -> Unit, toggle: () -> Unit, exit: () -> Unit,
+    open: (PlayerPane) -> Unit, toggle: () -> Unit, interact: () -> Unit, exit: () -> Unit,
 ) {
     val failed = c.failure.isNotBlank()
     val first = rememberInitialFocus(failed, active, c.choice)
     val episode = c.choice
     val last = episode.track.episodes.lastIndex
+    val layout = LocalLayout.current
+    val split = layout.splitControls
+    val spacing = if (split) 4.dp else 9.dp
+    // Up and Down dismiss the bar. Link the ends of the two rows so a remote
+    // can still walk from Exit through the transport controls to Settings.
+    val (navEnd, transportStart, transportEnd, optionsStart) = remember { FocusRequester.createRefs() }
+    val navEdge = if (split) Modifier.focusRequester(navEnd).focusProperties { right = transportStart } else Modifier
+    val leftEdge = if (split) Modifier.focusRequester(transportStart).focusProperties { left = navEnd } else Modifier
+    val rightEdge = if (split) Modifier.focusRequester(transportEnd).focusProperties { right = optionsStart } else Modifier
+    val settingsEdge = if (split) Modifier.focusRequester(optionsStart).focusProperties { left = transportEnd } else Modifier
+    val scroll = if (layout.height < 270.dp) Modifier.verticalScroll(rememberScrollState()) else Modifier
     Column(modifier.fillMaxWidth()
         .background(Brush.verticalGradient(0f to Color.Transparent, .32f to Color(0x8B030409), 1f to Color(0xF805060A)))
-        .padding(horizontal = Edge).padding(top = 48.dp, bottom = 22.dp)) {
+        .safeDrawingPadding().then(scroll)
+        .padding(horizontal = Edge).padding(top = if (layout.short) 12.dp else 48.dp, bottom = if (layout.short) 10.dp else 22.dp)) {
         NowPlaying(c)
         Spacer(Modifier.height(5.dp))
         Timeline(c, seeker)
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(58.dp), contentAlignment = Alignment.Center) {
-            Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                TransportButton("退出", Mark.BACK, action = exit)
-                if (!failed) TransportButton("播放速度 ${speedName(c.speed)}", null) { open(PlayerPane.SPEED) }
-                if (last > 0) TransportButton("选集", Mark.LIST) { open(PlayerPane.EPISODES) }
+        val navigation: @Composable (Modifier) -> Unit = { placement ->
+            Row(placement, verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                TransportButton("退出", Mark.BACK, if (failed && last == 0) navEdge else Modifier, action = exit)
+                if (!failed) TransportButton("播放速度 ${speedName(c.speed)}", null,
+                    if (last == 0) navEdge else Modifier) { open(PlayerPane.SPEED) }
+                if (last > 0) TransportButton("选集", Mark.LIST, navEdge) { open(PlayerPane.EPISODES) }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        }
+        val transport: @Composable () -> Unit = {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (split) 9.dp else 14.dp)) {
                 val previous = episode.index > 0
                 val next = episode.index < last
                 if (!failed) {
-                    if (previous) TransportButton("上一集", Mark.NEXT, reversed = true) { c.adjacent(-1) }
+                    if (previous) TransportButton("上一集", Mark.NEXT, leftEdge, reversed = true) { c.adjacent(-1) }
                     else if (next) Spacer(Modifier.width(40.dp))
-                    TransportButton("后退 10 秒", Mark.REWIND) { c.seek(-10_000) }
+                    TransportButton("后退 10 秒", Mark.REWIND, if (previous) Modifier else leftEdge) { interact(); c.seek(-10_000) }
                 }
                 val action = when {
                     failed -> "重试" to Mark.REFRESH
@@ -169,22 +185,42 @@ internal fun PlayerControls(
                     c.playing -> "暂停" to Mark.PAUSE
                     else -> "播放" to Mark.PLAY
                 }
-                TransportButton(action.first, action.second, Modifier.focusRequester(first), primary = true) {
+                val center = if (failed && split) Modifier.focusRequester(transportStart).focusRequester(transportEnd)
+                    .focusProperties { left = navEnd; right = optionsStart } else Modifier
+                TransportButton(action.first, action.second, center.focusRequester(first), primary = true) {
+                    interact()
                     if (failed) c.retry() else toggle()
                 }
                 if (!failed) {
-                    TransportButton("前进 10 秒", Mark.FORWARD) { c.seek(10_000) }
-                    if (next) TransportButton("下一集", Mark.NEXT) { c.adjacent(1) }
+                    TransportButton("前进 10 秒", Mark.FORWARD, if (next) Modifier else rightEdge) { interact(); c.seek(10_000) }
+                    if (next) TransportButton("下一集", Mark.NEXT, rightEdge) { c.adjacent(1) }
                     else if (previous) Spacer(Modifier.width(40.dp))
                 }
             }
-            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        }
+        val settings: @Composable (Modifier) -> Unit = { placement ->
+            Row(placement, verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing)) {
                 if (c.canSwitch) {
-                    TransportButton("换源", Mark.SWAP) { open(PlayerPane.SOURCES) }
+                    TransportButton("换源", Mark.SWAP, settingsEdge) { open(PlayerPane.SOURCES) }
                     TransportButton("下载", Mark.SAVE) { open(PlayerPane.DOWNLOAD) }
                 }
-                TransportButton("播放设置", Mark.ADJUST) { open(PlayerPane.SETTINGS) }
+                TransportButton("播放设置", Mark.ADJUST, if (c.canSwitch) Modifier else settingsEdge) { open(PlayerPane.SETTINGS) }
+            }
+        }
+        if (split) {
+            Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { transport() }
+            val overflow = if (layout.contentWidth < 284.dp) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+            Row(Modifier.fillMaxWidth().then(overflow).height(50.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                navigation(Modifier)
+                settings(Modifier)
+            }
+        } else {
+            Box(Modifier.fillMaxWidth().height(58.dp), contentAlignment = Alignment.Center) {
+                navigation(Modifier.align(Alignment.CenterStart))
+                transport()
+                settings(Modifier.align(Alignment.CenterEnd))
             }
         }
     }

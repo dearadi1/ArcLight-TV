@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -257,7 +258,12 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
         ContentFrame(player = c.player, modifier = Modifier.fillMaxSize(),
             contentScale = if (crop) ContentScale.Crop else ContentScale.Fit)
         AndroidView(factory = { SubtitleView(it).apply { setUserDefaultStyle(); setUserDefaultTextSize() } },
-            modifier = Modifier.fillMaxSize().padding(bottom = if (controls) 175.dp else 10.dp),
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = when {
+                !controls -> 10.dp
+                LocalLayout.current.splitControls -> 215.dp
+                LocalLayout.current.short -> 140.dp
+                else -> 175.dp
+            }),
             update = { it.setCues(c.captions) })
         PlayerStatus(c, motion)
         AnimatedVisibility(visibleState = controlsState, modifier = Modifier.align(Alignment.BottomCenter),
@@ -267,7 +273,7 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
                 else ExitTransition.None) {
             CompositionLocalProvider(LocalAutoFocus provides controls) {
                 PlayerControls(c, seeker, controls, Modifier.focusProperties { canFocus = controls },
-                    ::open, ::toggle) { hideBars(); requestExit() }
+                    ::open, ::toggle, { activity++ }) { hideBars(); requestExit() }
             }
         }
         AnimatedVisibility(visibleState = seekState,
@@ -275,22 +281,24 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
             enter = if (motion) fadeIn(tween(85)) else EnterTransition.None,
             exit = if (motion) fadeOut(tween(180)) else ExitTransition.None) {
             Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE505060B))))
-                .padding(horizontal = Edge).padding(top = 52.dp, bottom = 24.dp)) { Timeline(c, seeker) }
+                .safeDrawingPadding().padding(horizontal = Edge).padding(top = 52.dp, bottom = 24.dp)) { Timeline(c, seeker) }
         }
         val barsGone = !controlsState.currentState && controlsState.isIdle &&
             !seekState.currentState && seekState.isIdle
         PlaybackNotice(c, pane == null, barsGone, deadline != 0L,
-            Modifier.align(Alignment.TopCenter).padding(top = 24.dp))
+            Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp))
         if (shortcut != null) {
             val bottom by animateDpAsState(if (timeline || seekState.currentState) 86.dp else 43.dp,
                 if (motion) tween(190) else snap(), label = "skip hint position")
-            Row(Modifier.align(Alignment.BottomEnd).padding(end = Edge, bottom = bottom)
-                .glass(22.dp, Color(0xD013141A)).padding(horizontal = 14.dp, vertical = 8.dp),
+            Row(Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = Edge, bottom = bottom)
+                .glass(22.dp, Color(0xD013141A)).focusProperties { canFocus = false }
+                .clickable { c.skip(shortcut) }.padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(20.dp).background(Ink, Pill), Alignment.Center) {
                     Symbol(Mark.CHEVRON, OnLight, 13.dp)
                 }
-                Label(if (shortcut == SkipPart.INTRO) "按右键跳过片头" else "按右键播放下一集", 14, Ink, true)
+                val hint = if (LocalLayout.current.compact) "" else "按右键"
+                Label(hint + if (shortcut == SkipPart.INTRO) "跳过片头" else "播放下一集", 14, Ink, true)
             }
         }
         val drawer = pane?.takeUnless { it == PlayerPane.DOWNLOAD || it == PlayerPane.SOURCES }
@@ -310,7 +318,7 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
             PausedPicture(seeker.target ?: c.progress, c.length, Modifier.fillMaxSize())
         }
         if (paused) {
-            PauseClock(Modifier.align(Alignment.TopEnd).padding(end = Edge, top = 25.dp))
+            PauseClock(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(end = Edge, top = 25.dp))
         }
     }
     when (pane) {

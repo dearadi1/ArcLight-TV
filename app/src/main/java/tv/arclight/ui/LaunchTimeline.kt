@@ -14,7 +14,8 @@ internal const val INTRO_MS = INTRO_MOVE_MS + INTRO_TRAVEL_MS + INTRO_SETTLE_MS
 private const val NANOS_PER_MS = 1_000_000L
 private const val SHUTTER_MS = 19f
 
-internal fun launchWidth(screen: Size) = min(screen.width * .335f, screen.height * .60f)
+internal fun launchWidth(screen: Size) =
+    min(screen.width * if (screen.height > screen.width) .58f else .335f, screen.height * .60f)
 
 internal data class LaunchPose(
     val translation: Offset = Offset.Zero,

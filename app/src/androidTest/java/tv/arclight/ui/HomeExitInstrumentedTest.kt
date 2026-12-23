@@ -1,7 +1,11 @@
 package tv.arclight.ui
 
+import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,12 +26,12 @@ class HomeExitInstrumentedTest {
 
     private fun key(code: Int) = instrumentation.sendKeyDownUpSync(code)
 
-    private fun expect(label: String, focused: Boolean = false) {
+    private fun expect(label: String, focused: Boolean? = null) {
         // Compose exposes a TV tile's focus and its label on separate nodes.
         fun matches(node: AccessibilityNodeInfo, insideFocus: Boolean = false): Boolean {
             if (!node.refresh()) return false
             val active = insideFocus || node.isFocused
-            if ((!focused || active) &&
+            if ((focused == null || focused == active) &&
                 (node.contentDescription?.toString() == label || node.text?.toString() == label)) return true
             return (0 until node.childCount).any { i -> node.getChild(i)?.let { matches(it, active) } == true }
         }
@@ -70,11 +74,44 @@ class HomeExitInstrumentedTest {
         }
     }
 
+    @Test fun openingExitAfterTouchOnlyHighlightsCancelOnRemoteScreens() {
+        val config = instrumentation.targetContext.resources.configuration
+        val remote = config.touchscreen == Configuration.TOUCHSCREEN_NOTOUCH ||
+            config.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            expect("首页")
+            key(KeyEvent.KEYCODE_DPAD_UP)
+            // Nougat may still own the top edge while the system bars are hiding.
+            // Touch the artwork inside the activity, away from the tabs and cards.
+            val bounds = Rect()
+            scenario.onActivity { it.window.decorView.getWindowVisibleDisplayFrame(bounds) }
+            assertFalse(bounds.isEmpty)
+            val x = bounds.left + bounds.width() * .84f
+            val y = bounds.top + bounds.height() * .26f
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+            }
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            expect("确定退出弧光？")
+            SystemClock.sleep(350)
+            expect("取消", focused = remote)
+            expect("退出", focused = false)
+            key(KeyEvent.KEYCODE_BACK)
+            expect("首页")
+        }
+    }
+
     @Test fun completedFolderShowsExactWarningAndOnlyConfirmsOnceWithReducedMotion() {
         val exits = AtomicInteger()
         val cancellations = AtomicInteger()
         val sample = WatchedFolder("fixture", "湖畔来信", mapOf("first" to 1L, "second" to 2L))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            // Start in directional mode even on a tablet with a touch screen.
+            key(KeyEvent.KEYCODE_DPAD_UP)
+            key(KeyEvent.KEYCODE_TV_CONTENTS_MENU)
             scenario.onActivity { activity ->
                 activity.setContent {
                     CompositionLocalProvider(LocalMotion provides false) {

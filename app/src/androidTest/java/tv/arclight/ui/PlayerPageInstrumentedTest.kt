@@ -3,7 +3,20 @@ package tv.arclight.ui
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -40,6 +53,10 @@ class PlayerPageInstrumentedTest {
         assertTrue(intro.intercept(KeyEvent.changeTimeRepeat(down, down.eventTime + 400, 1)))
         assertTrue(intro.intercept(KeyEvent(KeyEvent.ACTION_UP, down.keyCode)))
         assertFalse(intro.intercept(down))
+        intro.active = true
+        assertTrue(intro.intercept(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP)))
+        assertFalse(intro.active)
+        assertFalse(intro.intercept(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP)))
         assertFalse(intro.intercept(KeyEvent(KeyEvent.ACTION_UP, down.keyCode)))
     }
 
@@ -68,6 +85,54 @@ class PlayerPageInstrumentedTest {
         } while (SystemClock.elapsedRealtime() < deadline)
         val times = labels().keys.filter { Regex("\\d+:\\d+").containsMatchIn(it) }
         fail("$message. Visible timing labels $times")
+    }
+
+    private fun ActivityScenario<MainActivity>.touch(bounds: Rect? = null, hold: Long = 55) {
+        val start = SystemClock.uptimeMillis()
+        fun send(action: Int) = onActivity { activity ->
+            val view = activity.window.decorView
+            val x = bounds?.exactCenterX() ?: view.width * .5f
+            val y = bounds?.exactCenterY() ?: view.height * .25f
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { activity.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN)
+        SystemClock.sleep(hold)
+        send(MotionEvent.ACTION_UP)
+    }
+
+    @Test fun touchHoldOpensCardOptionsWithoutActivatingTheCardOnRelease() {
+        var clicks = 0
+        var favorites = 0
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    val scope = rememberCoroutineScope()
+                    val menu = remember { CardMenuState(scope) }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CompositionLocalProvider(LocalCardMenu provides menu) {
+                            Tile(Modifier.size(110.dp), options = {
+                                listOf(CardOption("收藏", Mark.HEART) { favorites++ })
+                            }, click = { clicks++ }) { Label("长按样片") }
+                        }
+                        CardMenuOverlay(menu)
+                    }
+                }
+            }
+            until("Card not placed") { "长按样片" in it }
+            val card = labels().getValue("长按样片")
+            scenario.touch(card, ViewConfiguration.getLongPressTimeout() + 250L)
+            until("Long press did not reveal menu") { "收藏" in it }
+            assertEquals(0, clicks)
+            assertEquals(0, favorites)
+            SystemClock.sleep(200)
+            scenario.touch(labels().getValue("收藏"))
+            until("Touch did not dismiss menu") { "收藏" !in it }
+            assertEquals(1, favorites)
+            scenario.touch(card)
+            assertEquals(1, clicks)
+        }
     }
 
     @Test fun pausedControlsCollapseWithoutPlayingSeekingOrArmingExit() {

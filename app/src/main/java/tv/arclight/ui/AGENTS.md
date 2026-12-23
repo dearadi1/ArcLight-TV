@@ -13,3 +13,5 @@
 - `HomePreload.kt` 和 `DetailVideo.kt` 只在页面位于前台且生命周期为 `RESUMED` 时运行。移动焦点或刷新下载百分比不应重建预览。改开场动画时检查 `LaunchTimeline.kt` 的慢帧处理和跳过手势，避免同一次按键点开影片。
 
 单测按功能选 `TabShortcutTest`、`HomeExitTest`、`LaunchAndPlayerTest`、`BackdropRequestTest`、`PreviewPlacementTest`。涉及真实焦点或按键时，再用 `androidTest` 下的对应 UI 用例验证短按、长按、松手和返回路径。
+
+改首页卡片间距、滚动或焦点顺序时，运行 `HomeShelfInstrumentedTest`。减少动态效果时同一帧可能收到多次方向键，跨越片单可见边界也要逐张移动。

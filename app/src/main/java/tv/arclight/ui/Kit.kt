@@ -1,5 +1,6 @@
 package tv.arclight.ui
 
+import android.content.res.Configuration
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,16 +64,28 @@ val Muted = Color(0xFFA1A3AC)
 val Accent = Color(0xFF99D5FF)
 val OnLight = Color(0xFF101015)
 val Warn = Color(0xFFFFAE9A)
-val Edge = 46.dp
+val Edge: Dp @Composable get() = LocalLayout.current.edge
 val Pill = RoundedCornerShape(50)
 val LocalMotion = staticCompositionLocalOf { true }
 val LocalTop = compositionLocalOf<FocusRequester?> { null }
 val LocalFront = compositionLocalOf { true }
 internal val LocalAutoFocus = compositionLocalOf { true }
 
-// Each window, including a dialog, can start in touch mode with no focusable TV tile.
+// Only a TV or a non-touch device needs to override the window's initial input
+// mode. On phones and tablets Android switches modes as the user changes input.
 @Composable
-internal fun RemoteInput() {
+private fun remoteScreen(): Boolean {
+    val config = LocalConfiguration.current
+    return config.touchscreen == Configuration.TOUCHSCREEN_NOTOUCH ||
+        config.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+}
+
+@Composable
+internal fun directionalInput() = remoteScreen() || LocalInputModeManager.current.inputMode == InputMode.Keyboard
+
+@Composable
+internal fun RemoteInput(force: Boolean = false) {
+    if (!force && !remoteScreen()) return
     val input = LocalInputModeManager.current
     LaunchedEffect(input) { input.requestInputMode(InputMode.Keyboard) }
 }
@@ -152,7 +166,7 @@ fun Modifier.glass(radius: Dp = 30.dp, fill: Color = Color(0x9E222329), shine: F
 }
 
 @Composable
-fun Tile(
+internal fun Tile(
     modifier: Modifier = Modifier,
     radius: Dp = 14.dp,
     color: Color = Panel,
@@ -161,13 +175,45 @@ fun Tile(
     zoom: Float = 1.045f,
     reflective: Boolean = false,
     cacheCard: Boolean = false,
+    options: (() -> List<CardOption>)? = null,
     click: () -> Unit,
     content: @Composable BoxScope.(Boolean) -> Unit,
 ) {
-    val interactions = remember { MutableInteractionSource() }
-    val pressed by interactions.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
     val motion = LocalMotion.current
+    val shape = RoundedCornerShape(radius)
+    val interactions = if (motion) remember { MutableInteractionSource() } else null
+    val gesture = if (options == null) Modifier.clickable(interactionSource = interactions, indication = null, onClick = click)
+        else Modifier.cardOptions(interactions, click, options)
+    if (!motion && cacheCard) {
+        // Focus only changes the rim. Avoid recomposing the poster or keeping
+        // a separate offscreen texture for each card when nothing animates.
+        Box(modifier.onFocusChanged { focused = it.isFocused }
+            .drawWithContent {
+                drawContent()
+                if (focused && outline) {
+                    val stroke = 2.2.dp.toPx()
+                    val inset = stroke / 2
+                    drawRoundRect(Ink, Offset(inset, inset), Size(size.width - stroke, size.height - stroke),
+                        CornerRadius((radius.toPx() - inset).coerceAtLeast(0f)), style = Stroke(stroke))
+                }
+            }
+            .clip(shape).background(color).then(gesture)) { content(false) }
+        return
+    }
+    val surface = if (reflective && !focused) Modifier.glass(radius, color, .8f)
+        else Modifier.clip(shape).background(if (focused) focusColor else color)
+    val frame = Modifier.onFocusChanged { focused = it.isFocused }
+        .then(if (focused && outline) Modifier.border(2.2.dp, Ink, shape) else Modifier)
+        .then(surface)
+    if (interactions == null) {
+        Box(modifier.then(frame).then(gesture)) {
+            content(focused)
+        }
+        return
+    }
+    val pressed by interactions.collectIsPressedAsState()
+    val rich = LocalRichMotion.current
     val travel = LocalTravel.current
     val face = remember { Animatable(0f) }
     var dx by remember { mutableIntStateOf(0) }
@@ -175,15 +221,15 @@ fun Tile(
     // Sample once per focus change. Held arrows still get a focus ring and a
     // lift, without starting a 3-D tilt and moving highlight on each tile.
     val quick = remember(focused) { travel.rapid() }
-    val lively = zoom > 1f && outline && motion && !quick
+    val lively = zoom > 1f && outline && !quick
     val target = when {
-        !motion -> 1f
-        pressed -> .973f
+        pressed -> if (rich) .935f else .973f
         focused -> zoom
         else -> 1f
     }
-    val size = animateFloatAsState(target, if (!motion) snap() else if (quick) tween(126) else spring(
-        dampingRatio = if (pressed) .92f else .76f, stiffness = if (pressed) 1050f else 470f), label = "focus lift")
+    val size = animateFloatAsState(target, if (quick) tween(126) else spring(
+        dampingRatio = if (pressed) .92f else if (rich) .62f else .76f,
+        stiffness = if (pressed) 1050f else 470f), label = "focus lift")
     LaunchedEffect(focused, lively) {
         if (focused && lively) {
             dx = travel.x
@@ -192,9 +238,6 @@ fun Tile(
             face.animateTo(0f, tween(370, easing = FastOutSlowInEasing))
         } else face.snapTo(0f)
     }
-    val shape = RoundedCornerShape(radius)
-    val surface = if (reflective && !focused) Modifier.glass(radius, color, .8f)
-        else Modifier.clip(shape).background(if (focused) focusColor else color)
     Box(modifier.zIndex(if (focused) 1f else 0f)
         .graphicsLayer {
             // Reuse the static poster, shading and type as one texture while
@@ -212,9 +255,7 @@ fun Tile(
                 shadowElevation = if (focused) 10.dp.toPx() else 0f
             }
         }
-        .onFocusChanged { focused = it.isFocused }
-        .then(if (focused && outline) Modifier.border(2.2.dp, Ink, shape) else Modifier)
-        .then(surface)
+        .then(frame)
         .drawWithContent {
             drawContent()
             if (lively && focused && face.value > .008f) {
@@ -224,7 +265,7 @@ fun Tile(
                     center = Offset(x, 0f), radius = this.size.maxDimension * .78f))
             }
         }
-        .clickable(interactionSource = interactions, indication = null, onClick = click)
+        .then(gesture)
     ) { content(focused) }
 }
 
@@ -337,7 +378,8 @@ fun Action(
     iconOnly: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val height = if (small) 36.dp else 45.dp
+    val compact = LocalLayout.current.compact
+    val height = if (small) (if (compact) 40.dp else 36.dp) else 45.dp
     val bg = when {
         chosen -> Color(0xA9456387)
         primary -> Color(0xA5434653)
@@ -360,7 +402,7 @@ fun Action(
             return@Tile
         }
         val expanded = !icon || focused
-        val pad by animateDpAsState(if (expanded) (if (small) 13.dp else 19.dp) else if (small) 9.dp else 11.dp,
+        val pad by animateDpAsState(if (compact) 9.dp else if (expanded) (if (small) 13.dp else 19.dp) else if (small) 9.dp else 11.dp,
             if (motion) tween(175) else snap(), label = "button padding")
         Row(Modifier.fillMaxHeight().align(Alignment.Center).padding(horizontal = pad),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -399,17 +441,20 @@ fun Progress(fraction: Float, modifier: Modifier = Modifier, color: Color = Ink)
 @Composable
 fun Sheet(title: String, close: () -> Unit, width: Dp = 540.dp, content: @Composable ColumnScope.() -> Unit) {
     val motion = LocalMotion.current
+    val layout = LocalLayout.current
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         RemoteInput()
         val reveal = remember { Animatable(if (motion) 0f else 1f) }
         LaunchedEffect(Unit) { if (motion) reveal.animateTo(1f, spring(dampingRatio = .86f, stiffness = 430f)) }
-        Column(Modifier.width(width).heightIn(max = 465.dp).graphicsLayer {
+        Column(Modifier.safeDrawingPadding().padding(if (layout.compact) 10.dp else 0.dp)
+            .width(width).heightIn(max = if (layout.portrait) 660.dp else 465.dp).graphicsLayer {
             val t = reveal.value
             scaleX = .948f + t * .052f
             scaleY = scaleX
             translationY = (1f - t) * 24.dp.toPx()
             alpha = (.2f + t * .8f).coerceAtMost(1f)
-        }.glass(25.dp, Color(0xFA18191F)).padding(26.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        }.glass(25.dp, Color(0xFA18191F)).padding(if (layout.compact) 14.dp else 26.dp),
+            verticalArrangement = Arrangement.spacedBy(if (layout.short) 8.dp else 15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label(title, 23, bold = true, modifier = Modifier.weight(1f))
             }
