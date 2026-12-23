@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -35,15 +37,74 @@ import java.io.File
 
 internal val LocalDeviceWallpaper = staticCompositionLocalOf<File?> { null }
 
-private class Scene(val name: String, @DrawableRes val wide: Int, @DrawableRes val thumb: Int)
+internal enum class WallpaperFormat { TALL, TABLET, WIDE, SCOPE }
+
+// Select by the edge-to-edge window (including cutouts), not orientation or device model.
+internal fun wallpaperFormat(width: Int, height: Int): WallpaperFormat {
+    if (width <= 0 || height <= 0) return WallpaperFormat.WIDE
+    val ratio = width.toFloat() / height
+    return when {
+        ratio < .68f -> WallpaperFormat.TALL
+        ratio < 1.5f -> WallpaperFormat.TABLET
+        ratio < 2f -> WallpaperFormat.WIDE
+        else -> WallpaperFormat.SCOPE
+    }
+}
+
+internal data class SceneImage(@DrawableRes val full: Int, @DrawableRes val thumb: Int)
+
+private data class Scene(
+    val name: String, val wide: SceneImage, val tall: SceneImage, val tablet: SceneImage, val scope: SceneImage,
+)
+
+internal fun Wallpaper.sceneImage(window: IntSize): SceneImage {
+    val scene = scenes.getValue(this)
+    return when (wallpaperFormat(window.width, window.height)) {
+        WallpaperFormat.TALL -> scene.tall
+        WallpaperFormat.TABLET -> scene.tablet
+        WallpaperFormat.WIDE -> scene.wide
+        WallpaperFormat.SCOPE -> scene.scope
+    }
+}
+
+private val cinema = Scene("放映厅",
+    SceneImage(R.drawable.topic_cinema, R.drawable.thumb_cinema),
+    SceneImage(R.drawable.topic_cinema_tall, R.drawable.thumb_cinema_tall),
+    SceneImage(R.drawable.topic_cinema_tablet, R.drawable.thumb_cinema_tablet),
+    SceneImage(R.drawable.topic_cinema_scope, R.drawable.thumb_cinema_scope),
+)
+private val orbit = Scene("星际晨光",
+    SceneImage(R.drawable.topic_orbit, R.drawable.thumb_orbit),
+    SceneImage(R.drawable.topic_orbit_tall, R.drawable.thumb_orbit_tall),
+    SceneImage(R.drawable.topic_orbit_tablet, R.drawable.thumb_orbit_tablet),
+    SceneImage(R.drawable.topic_orbit_scope, R.drawable.thumb_orbit_scope),
+)
+private val forest = Scene("林间列车",
+    SceneImage(R.drawable.topic_forest, R.drawable.thumb_forest),
+    SceneImage(R.drawable.topic_forest_tall, R.drawable.thumb_forest_tall),
+    SceneImage(R.drawable.topic_forest_tablet, R.drawable.thumb_forest_tablet),
+    SceneImage(R.drawable.topic_forest_scope, R.drawable.thumb_forest_scope),
+)
+private val dawn = Scene("山间云海",
+    SceneImage(R.drawable.topic_dawn, R.drawable.thumb_dawn),
+    SceneImage(R.drawable.topic_dawn_tall, R.drawable.thumb_dawn_tall),
+    SceneImage(R.drawable.topic_dawn_tablet, R.drawable.thumb_dawn_tablet),
+    SceneImage(R.drawable.topic_dawn_scope, R.drawable.thumb_dawn_scope),
+)
+private val rain = Scene("雨夜窗边",
+    SceneImage(R.drawable.topic_rain, R.drawable.thumb_rain),
+    SceneImage(R.drawable.topic_rain_tall, R.drawable.thumb_rain_tall),
+    SceneImage(R.drawable.topic_rain_tablet, R.drawable.thumb_rain_tablet),
+    SceneImage(R.drawable.topic_rain_scope, R.drawable.thumb_rain_scope),
+)
 
 private val scenes = mapOf(
-    Wallpaper.CINEMA to Scene("放映厅", R.drawable.topic_cinema, R.drawable.thumb_cinema),
-    Wallpaper.ORBIT to Scene("星际晨光", R.drawable.topic_orbit, R.drawable.thumb_orbit),
-    Wallpaper.FOREST to Scene("林间列车", R.drawable.topic_forest, R.drawable.thumb_forest),
-    Wallpaper.DAWN to Scene("山间云海", R.drawable.topic_dawn, R.drawable.thumb_dawn),
-    Wallpaper.RAIN to Scene("雨夜窗边", R.drawable.topic_rain, R.drawable.thumb_rain),
-    Wallpaper.DEVICE to Scene("从设备选择", R.drawable.topic_cinema, R.drawable.thumb_cinema),
+    Wallpaper.CINEMA to cinema,
+    Wallpaper.ORBIT to orbit,
+    Wallpaper.FOREST to forest,
+    Wallpaper.DAWN to dawn,
+    Wallpaper.RAIN to rain,
+    Wallpaper.DEVICE to cinema.copy(name = "从设备选择"),
 )
 
 internal fun sceneShade() = Brush.horizontalGradient(
@@ -58,18 +119,18 @@ internal fun lowerShade(detail: Boolean = false) = Brush.verticalGradient(
 )
 
 /** Lives below page transitions. A synchronous local thumbnail has exactly the
- * same composition while Coil decodes the selected wide resource off thread. */
+ * same composition while Coil decodes just the current variant off thread. */
 @Composable
 internal fun WallpaperSurface(wallpaper: Wallpaper, modifier: Modifier = Modifier) {
-    val scene = scenes.getValue(wallpaper)
-    val thumb = painterResource(scene.thumb)
-    val model = if (wallpaper == Wallpaper.DEVICE) LocalDeviceWallpaper.current ?: scene.wide else scene.wide
-    val layout = LocalLayout.current
-    val portrait = layout.height > layout.width
-    val context = LocalContext.current
     // An asynchronously discovered physical display mode must never replace the
     // wallpaper bitmap underneath an in-flight poster. Only the actual window matters.
     val window = LocalWindowInfo.current.containerSize
+    val image = wallpaper.sceneImage(window)
+    val thumb = painterResource(image.thumb)
+    val model = if (wallpaper == Wallpaper.DEVICE) LocalDeviceWallpaper.current ?: image.full else image.full
+    val layout = LocalLayout.current
+    val portrait = layout.height > layout.width
+    val context = LocalContext.current
     val request = remember(context, model, window) {
         val profile = (context.applicationContext as ArcLightApp).profile
         val size = artSize(0, 0, window.width, window.height)?.let(profile::artwork)
@@ -88,15 +149,16 @@ internal fun WallpaperSurface(wallpaper: Wallpaper, modifier: Modifier = Modifie
             drawRect(side)
             drawRect(bottom)
         }
-    }, placeholder = thumb, error = thumb, contentScale = ContentScale.Crop)
+    }, placeholder = thumb, error = thumb, contentScale = ContentScale.Crop,
+        alignment = if (wallpaper == Wallpaper.DEVICE) Alignment.Center else BiasAlignment(.38f, -.35f))
 }
 
 @Composable
 private fun SceneThumbnail(item: Wallpaper, modifier: Modifier) {
-    val thumb = painterResource(scenes.getValue(item).thumb)
+    val thumb = painterResource(item.sceneImage(LocalWindowInfo.current.containerSize).thumb)
     if (item == Wallpaper.DEVICE) AsyncImage(LocalDeviceWallpaper.current, null, modifier,
         placeholder = thumb, error = thumb, contentScale = ContentScale.Crop)
-    else Image(thumb, null, modifier, contentScale = ContentScale.Crop)
+    else Image(thumb, null, modifier, alignment = BiasAlignment(.38f, -.45f), contentScale = ContentScale.Crop)
 }
 
 @Composable

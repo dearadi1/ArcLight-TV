@@ -1,5 +1,6 @@
 package tv.arclight.ui
 
+import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.IntSize
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -28,6 +30,32 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class WallpaperInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun eachWindowPicksADecodableMatchingWallpaperAndThumbnail() {
+        val resources = instrumentation.targetContext.resources
+        val windows = listOf(IntSize(1080, 2400), IntSize(1536, 2048), IntSize(1920, 1080), IntSize(2560, 1080))
+        val ids = mutableSetOf<Int>()
+        for (window in windows) {
+            val expected = wallpaperFormat(window.width, window.height)
+            for (theme in Wallpaper.entries.filterNot { it == Wallpaper.DEVICE }) {
+                val pair = theme.sceneImage(window)
+                val name = resources.getResourceEntryName(pair.full)
+                assertTrue(name, name == "topic_${theme.id}" || name.startsWith("topic_${theme.id}_"))
+                assertEquals(name.replaceFirst("topic_", "thumb_"), resources.getResourceEntryName(pair.thumb))
+                for (id in listOf(pair.full, pair.thumb)) {
+                    assertTrue("Reused bitmap for $theme and $expected", ids.add(id))
+                    // Exercise the actual WebP decoder without holding a large image on a small heap.
+                    val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    val bitmap = requireNotNull(BitmapFactory.decodeResource(resources, id, options)) { name }
+                    try {
+                        assertEquals(name, expected, wallpaperFormat(bitmap.width, bitmap.height))
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            }
+        }
+    }
 
     private fun focusOn(name: String) {
         // Compose may put the label on a descendant of the clickable tile.
