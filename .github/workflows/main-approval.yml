@@ -1,0 +1,27 @@
+name: Main PR approval
+run-name: "PR #${{ github.event.number }} · ${{ github.event.pull_request.head.sha }}"
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: main-approval-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  approval:
+    name: main-admin-approval
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    # GitHub 在运行前请求管理员审批。无需检出代码、构建或发布应用。
+    environment: main-approval
+    steps:
+      - name: 记录管理员放行的提交
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: echo "Approved $PR_HEAD for main" >> "$GITHUB_STEP_SUMMARY"
