@@ -67,4 +67,4 @@
 - 片头的右键提示 → 片尾的右键提示
 - 收起全部控制后的退出确认
 
-按键分派见 [PlayerPage.kt](../../../app/src/main/java/me/dearadi/yingjian/ui/PlayerPage.kt)，焦点与按钮见 [PlayerControls.kt](../../../app/src/main/java/me/dearadi/yingjian/ui/PlayerControls.kt)，长按定位见 [SeekPreview.kt](../../../app/src/main/java/me/dearadi/yingjian/ui/SeekPreview.kt)。
+按键分派见 [PlayerPage.kt](../../../app/src/main/java/tv/arclight/ui/PlayerPage.kt)，焦点与按钮见 [PlayerControls.kt](../../../app/src/main/java/tv/arclight/ui/PlayerControls.kt)，长按定位见 [SeekPreview.kt](../../../app/src/main/java/tv/arclight/ui/SeekPreview.kt)。

@@ -1,0 +1,341 @@
+package tv.arclight.ui
+
+import android.content.ActivityNotFoundException
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import tv.arclight.BuildConfig
+import tv.arclight.Theater
+import tv.arclight.data.Preview
+import tv.arclight.data.Settings
+import tv.arclight.data.Site
+import tv.arclight.data.Wallpaper
+import tv.arclight.data.webUrl
+
+@Composable
+fun EntryField(
+    value: String, hint: String, change: (String) -> Unit, modifier: Modifier = Modifier,
+    link: Boolean = false, submit: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val manager = LocalFocusManager.current
+    val shape = Pill
+    val field = if (link && focused) OnLight else Ink
+    val face = when {
+        link -> Modifier.background(if (focused) Ink else Color(0xFF292B32), shape)
+            .border(1.dp, if (focused) Ink else Ink.copy(.15f), shape)
+        focused -> Modifier.background(GlassCardFocus.copy(alpha = .84f), shape).border(2.2.dp, Ink, shape)
+        else -> Modifier.glass(24.dp, GlassCardFill, .8f)
+    }
+    val max = if (link) 4096 else 100
+    // Hardware events can arrive in a burst before the parent has recomposed.
+    var physicalText by remember(value) { mutableStateOf(value) }
+    fun physicalInput(input: String) {
+        physicalText = input.take(max)
+        change(physicalText)
+    }
+    // Some TV keyboards start voice capture as soon as a writable field gains focus.
+    // Keep D-pad navigation separate from editing and still allow a physical keyboard.
+    LaunchedEffect(editing) {
+        if (editing) {
+            withFrameNanos { }
+            keyboard?.show()
+        }
+    }
+    BasicTextField(value, { change(it.take(max)) },
+        modifier.height(47.dp).onFocusChanged {
+            focused = it.isFocused
+            if (!focused) editing = false
+        }
+            .onPreviewKeyEvent {
+                val direction = when (it.key) {
+                    Key.DirectionRight -> FocusDirection.Right
+                    Key.DirectionUp -> FocusDirection.Up
+                    Key.DirectionDown -> FocusDirection.Down
+                    else -> null
+                }
+                if (direction != null && it.type == KeyEventType.KeyDown) {
+                    keyboard?.hide()
+                    editing = false
+                    manager.moveFocus(direction)
+                } else if (it.key == Key.DirectionCenter || it.key == Key.Enter || it.key == Key.NumPadEnter) {
+                    if (it.type == KeyEventType.KeyUp) {
+                        if (editing) keyboard?.show() else editing = true
+                    }
+                    true
+                } else if (!editing && it.type == KeyEventType.KeyDown) {
+                    val code = it.nativeKeyEvent.unicodeChar
+                    when {
+                        it.key == Key.Backspace -> { physicalInput(physicalText.dropLast(1)); true }
+                        code > 0 && !Character.isISOControl(code) && Character.isValidCodePoint(code) -> {
+                            physicalInput(physicalText + String(Character.toChars(code))); true
+                        }
+                        else -> false
+                    }
+                } else false
+            }.then(face),
+        readOnly = !editing,
+        textStyle = TextStyle(color = field, fontSize = 17.sp), singleLine = true,
+        cursorBrush = SolidColor(field),
+        keyboardOptions = KeyboardOptions(
+            showKeyboardOnFocus = false,
+            keyboardType = if (link) KeyboardType.Uri else KeyboardType.Text,
+            imeAction = if (link) ImeAction.Done else ImeAction.Search),
+        keyboardActions = KeyboardActions(
+            onSearch = { keyboard?.hide(); editing = false; submit() },
+            onDone = { keyboard?.hide(); editing = false; submit() }),
+        decorationBox = { input ->
+            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Symbol(if (link) Mark.SITES else Mark.SEARCH, if (focused) field else Secondary, 19.dp)
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) Label(hint, 16, if (link && focused) Color(0xFF5F6065) else Secondary)
+                    input()
+                }
+            }
+        })
+}
+
+@Composable
+fun Sources(vm: Theater, settings: Settings) {
+    val preview = vm.preview
+    var mode by remember { mutableStateOf("") }
+    var staged by remember { mutableStateOf(BuildConfig.DEBUG && vm.staged.isFile) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.previewFile(uri)
+    }
+    val onImage: (android.net.Uri?) -> Unit = { uri ->
+        if (uri != null) {
+            mode = ""
+            vm.importWallpaper(uri)
+        }
+    }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), onImage)
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), onImage)
+    fun chooseImage() {
+        try { photo.launch(arrayOf("image/*")) }
+        catch (_: ActivityNotFoundException) {
+            try { gallery.launch("image/*") }
+            catch (_: ActivityNotFoundException) {
+                mode = ""
+                vm.notify("此设备没有可用的图片选择器")
+            }
+        }
+    }
+    val first = rememberInitialFocus(preview == null, mode.isEmpty() || mode == "wallpaper")
+    val options = rememberScrollState()
+    val sites = rememberLazyListState()
+    OnJumpToTop {
+        sites.requestScrollToItem(0)
+        options.scrollTo(0)
+    }
+    Row(Modifier.fillMaxSize().padding(bottom = 29.dp), horizontalArrangement = Arrangement.spacedBy(25.dp)) {
+        Column(Modifier.width(345.dp).verticalScroll(options).padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Label("片源与设置", 25, bold = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Action("从文件导入", Mark.FOLDER, Modifier.upToTabs().focusAt(first, !staged), primary = true, small = true) {
+                    try { picker.launch(arrayOf("*/*")) }
+                    catch (_: ActivityNotFoundException) { vm.notify("系统没有文件选择器，请从地址导入") }
+                }
+                Action("从地址导入", Mark.LINK, Modifier.upToTabs(), small = true) { mode = "link" }
+            }
+            if (staged) {
+                Action("预览本机传入的文件", Mark.FOLDER, Modifier.fillMaxWidth().focusRequester(first), small = true) {
+                    vm.previewFile()
+                    staged = false
+                }
+            }
+            if (settings.canUndo || settings.sites.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (settings.canUndo) Action("撤销导入", Mark.BACK, small = true) { mode = "undo" }
+                    if (settings.sites.isNotEmpty()) Action("清空片源", Mark.TRASH, small = true, caution = true) { mode = "clear" }
+                }
+            }
+            Spacer(Modifier.height(1.dp))
+            SettingRow("自动换源", settings.automatic) { vm.autoSwitch(!settings.automatic) }
+            SettingRow("允许 HTTP 明文访问", settings.allowHttp) {
+                if (settings.allowHttp) vm.allowPlain(false) else mode = "plain"
+            }
+            SettingRow("减少动态效果", settings.reducedMotion) { vm.reduceMotion(!settings.reducedMotion) }
+            WallpaperSetting(settings.wallpaper) { mode = "wallpaper" }
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Action("声画测试", Mark.SCREEN, small = true) { vm.sample() }
+                Action("关于弧光", Mark.INFO, small = true) { mode = "about" }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxHeight().glass(22.dp, Color(0x9A15171D), .6f).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Label("我的片源", 20, bold = true, modifier = Modifier.weight(1f))
+                if (settings.active.size < settings.sites.size) Label("启用 ${settings.active.size} / ${settings.sites.size}", 14, Secondary)
+            }
+            if (settings.sites.isEmpty()) {
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Symbol(Mark.FOLDER, Muted, 42.dp)
+                        Label("还没有导入片源", 18, bold = true)
+                    }
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f), state = sites, contentPadding = PaddingValues(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(settings.sites, key = { it.key }) { site ->
+                        Tile(Modifier.fillMaxWidth(), color = Color.White.copy(.045f), zoom = 1.014f, click = {
+                            if (!site.api.isHttps && !settings.allowHttp) mode = "plain" else vm.toggle(site)
+                        }) {
+                            SourceInfo(site, when {
+                                !site.api.isHttps && !settings.allowHttp -> "已拦截"
+                                !site.enabled -> "已停用"
+                                !site.searchable -> "不搜索"
+                                !site.changeable || !site.quickSearch -> "手动"
+                                else -> "已启用"
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val close = { mode = "" }
+    when (mode) {
+        "wallpaper" -> WallpaperPicker(settings.wallpaper, close) { chosen ->
+            if (chosen == Wallpaper.DEVICE) chooseImage()
+            else {
+                if (chosen != settings.wallpaper) vm.wallpaper(chosen)
+                close()
+            }
+        }
+        "link" -> ImportLink(vm, close)
+        "plain" -> Confirm("允许 HTTP 明文访问？", "未加密的请求、片名、视频和请求头可能被查看或修改。只对可信网络和配置启用。", "允许访问", close) { vm.allowPlain(true) }
+        "clear" -> Confirm("清空片源？", "这会移除当前片源及上次配置备份。已下载内容和观看记录会保留。", "清空片源", close) { vm.forgetSites() }
+        "undo" -> Confirm("恢复上次导入前的配置？", "本次导入的片源将被替换。下载和观看记录会保留。", "撤销导入", close) { vm.undo() }
+        "about" -> Sheet("弧光  ·  ${BuildConfig.VERSION_NAME}", close) {
+            Label("独立的电视点播播放器", 16, Accent)
+            Label("榜单和评分来自豆瓣电影。弧光会用选中的片名向猫眼查找高清图片。播放地址和进度不会随查图请求发送。", 15, Secondary, lines = 3)
+            Label("使用 AndroidX Media3、Compose for TV、Room、DataStore、OkHttp 和 Coil。仅播放或保存你有权使用的内容。配置、收藏和下载保存在这台设备。", 15, Secondary, lines = 5)
+            Action("开源许可", Mark.LIST, modifier = Modifier.focusRequester(rememberInitialFocus())) { mode = "license" }
+        }
+        "license" -> LicenseSheet(close)
+    }
+    if (preview != null) PreviewSheet(vm, preview)
+}
+
+@Composable
+internal fun SettingRow(label: String, on: Boolean, description: String = "", toggle: () -> Unit) {
+    val motion = LocalMotion.current
+    val offset = animateFloatAsState(if (on) 1f else 0f, if (motion) spring(.77f, 580f) else snap(), label = "switch")
+    val color by animateColorAsState(if (on) Color(0xFF38B869) else Color(0xFF5B5D65),
+        if (motion) tween(170) else snap(), label = "switch color")
+    Tile(Modifier.fillMaxWidth().semantics { stateDescription = if (on) "开启" else "关闭" },
+        13.dp, Color(0xFF222329), Ink, outline = false, zoom = 1.025f, click = toggle) { focused ->
+        Column(Modifier.fillMaxWidth().padding(15.dp, 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Label(label, 15, if (focused) OnLight else Ink, true, modifier = Modifier.weight(1f))
+                Box(Modifier.size(36.dp, 21.dp).background(color, Pill).padding(2.dp)) {
+                    Box(Modifier.size(17.dp).graphicsLayer { translationX = offset.value * 15.dp.toPx() }
+                        .background(Color.White, Pill))
+                }
+            }
+            if (description.isNotBlank()) {
+                Spacer(Modifier.height(5.dp))
+                Label(description, 12, if (focused) Color(0xFF55565C) else Secondary, lines = 2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportLink(vm: Theater, close: () -> Unit) {
+    var link by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var plain by remember { mutableStateOf(false) }
+    val fetch = {
+        val url = webUrl(link)
+        when {
+            url == null -> error = "请输入完整的 http 或 https 地址"
+            !url.isHttps && !plain -> error = "明文地址需要先允许本次 HTTP 请求"
+            else -> { close(); vm.previewLink(link.trim(), plain) }
+        }
+    }
+    Sheet("从地址导入", close, 610.dp) {
+        EntryField(link, "https://", { link = it; error = "" }, Modifier.fillMaxWidth().focusRequester(rememberInitialFocus()), true, fetch)
+        Label(error.ifBlank { "仅从可信地址读取 JSON。明文传输可能泄露配置。" }, 14, if (error.isBlank()) Secondary else Warn)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Action("读取并预览", Mark.ARROW, primary = true, onClick = fetch)
+            Action(if (plain) "已允许本次 HTTP" else "允许本次 HTTP", chosen = plain) { plain = !plain }
+        }
+    }
+}
+
+@Composable
+private fun SourceInfo(site: Site, status: String = "") {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Label(site.name, 15, bold = true)
+            Label(site.api.host, 12, Muted)
+        }
+        if (!site.api.isHttps) Chip("HTTP", Warn)
+        if (status.isNotEmpty()) Label(status, 14, if (status == "已启用") Accent else Secondary)
+    }
+}
+
+@Composable
+private fun PreviewSheet(vm: Theater, preview: Preview) {
+    Sheet("导入预览", { vm.back() }, 630.dp) {
+        Label(listOfNotNull("导入将替换当前片源", if (preview.duplicate > 0) "去重 ${preview.duplicate} 项" else null,
+            if (preview.ignored > 0) "忽略 ${preview.ignored} 项" else null).joinToString("  ·  "), 14, Secondary)
+        if (preview.plainCount > 0) {
+            Label("含 ${preview.plainCount} 个 HTTP 接口。导入全部会允许明文访问，请求和内容可能被查看或修改。", 14, Warn, lines = 2)
+        }
+        LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(4.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            items(preview.sites, key = { it.key }) { site ->
+                Tile(Modifier.fillMaxWidth(), 9.dp, Night, zoom = 1.01f, click = {}) { SourceInfo(site) }
+            }
+        }
+        val first = rememberInitialFocus()
+        val secure = preview.sites.size - preview.plainCount
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (secure > 0) Action(if (preview.plainCount > 0) "仅导入 HTTPS（$secure）" else "确认导入（$secure）",
+                modifier = Modifier.focusRequester(first), primary = true) { vm.applyPreview(false) }
+            if (preview.plainCount > 0) Action("导入全部（${preview.sites.size}）", caution = true) { vm.applyPreview(true) }
+            Action("取消", modifier = Modifier.focusAt(first, secure == 0)) { vm.back() }
+        }
+    }
+}

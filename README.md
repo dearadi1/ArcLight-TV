@@ -2,7 +2,7 @@
 
 ![弧光](app/src/main/res/mipmap-xhdpi/arc_banner.png)
 
-**v0.7.12** · Android 8.0 及以上 · 作者 **lyj**
+**v0.7.12** · Android 8.0 及以上
 
 弧光是面向 Android TV 和投影仪的点播播放器。用遥控器浏览片单、搜索多个片源、接着上次的进度观看，也可以按剧集下载，离线播放。
 
@@ -158,7 +158,7 @@ python3 tools/fixture_server.py --port 18758
 adb -s "$DEVICE" reverse tcp:18758 tcp:18758
 adb -s "$DEVICE" install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s "$DEVICE" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb -s "$DEVICE" shell am instrument -w -e arcFixtures true me.dearadi.yingjian.test/androidx.test.runner.AndroidJUnitRunner
+adb -s "$DEVICE" shell am instrument -w -e arcFixtures true tv.arclight.test/androidx.test.runner.AndroidJUnitRunner
 adb -s "$DEVICE" reverse --remove tcp:18758
 ```
 

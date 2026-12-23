@@ -1,6 +1,6 @@
 # 播放器内核与依赖调研
 
-作者 **lyj** · 2026 年 12 月 20 日
+2026 年 12 月 20 日
 
 弧光选用 AndroidX Media3 的 ExoPlayer，使用 Kotlin 和 Compose for TV 实现电视端界面。本页保留立项时的选型依据和测试建议。已实现的行为见 [README](../README.md)，各组件的实际版本见 [构建脚本](../app/build.gradle.kts)。
 
