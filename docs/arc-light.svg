@@ -1,0 +1,12 @@
+<svg width="930" height="300" viewBox="0 0 310 100" xmlns="http://www.w3.org/2000/svg">
+  <title>弧光</title>
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="65" y1="7" x2="18" y2="94"><stop offset="0" stop-color="#d6faff"/><stop offset=".5" stop-color="#6cdfff"/><stop offset="1" stop-color="#61a4ff"/></linearGradient>
+    <linearGradient id="b" gradientUnits="userSpaceOnUse" x1="60" y1="7" x2="83" y2="94"><stop offset="0" stop-color="#d6faff"/><stop offset=".5" stop-color="#87d5ff"/><stop offset="1" stop-color="#787aff"/></linearGradient>
+  </defs>
+  <path fill="url(#a)" d="M6 86C20 52 32 16 64 8C43 24 37 52 31 86Z"/>
+  <path fill="url(#b)" d="M65 19C67 46 75 68 95 86H67C52 69 50 39 65 19Z"/>
+  <path fill="#fff" d="M7 86C30 62 64 48 96 44C61 54 42 71 31 86Z"/>
+  <path transform="translate(115 2)" fill="#fafaff" d="M7 8H34Q43 8 41 17L37 37H15L13 46H37L32 73Q29 86 16 86H11L2 74H15Q20 74 21 69L23 56H0L6 27H27L29 19H1Z M48 12Q67 10 94 2L87 15L58 21L54 46Q49 78 31 87Q40 68 43 43Z M62 26L73 24L65 70L74 66L74 77L50 86Z M78 22L89 19C85 44 87 60 94 73L84 86Q73 66 78 22Z"/>
+  <path transform="translate(216 2)" fill="#fafaff" d="M4 40Q43 33 94 33L87 44Q71 44 65 45L60 69Q59 74 64 74H74L88 60L85 75Q83 85 72 85H58Q44 85 47 72L53 46L39 47C34 69 20 82 -4 87C12 76 20 66 25 48L-3 51Z M11 9C23 12 31 19 34 29L21 31Z M47 5L61 2L52 29L40 30Z M81 0C81 10 83 13 93 14C82 17 77 20 72 29C72 20 69 18 59 17C72 13 77 9 81 0Z"/>
+</svg>
