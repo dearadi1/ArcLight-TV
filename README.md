@@ -170,4 +170,10 @@ adb -s "$DEVICE" shell am instrument -w -e arcFixtures true tv.arclight.test/and
 adb -s "$DEVICE" reverse --remove tcp:18758
 ```
 
+## 许可证
+
+本仓库的原创内容采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第 2 条列出的主体（包括 Anthropic 及为其利益运行的 Claude 等系统）不获得授权。其他使用者可依协议使用、修改、分发和商用。再分发时须保留版权和许可声明，并继续遵守第 2 条。
+
+独立用户可为自身目的选择工具，但不得据此授权 Anthropic 留存本项目内容或用于训练、评估等用途。第三方组件和素材遵循各自的许可条款。
+
 [构建脚本](app/build.gradle.kts) · [组件许可](app/src/main/assets/licenses.txt)
