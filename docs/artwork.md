@@ -30,7 +30,65 @@
 
 海报和剧照在使用时从[猫眼](https://www.maoyan.com/)或已启用的片源加载。远端图片不随 APK 分发。画面接入和缓存策略见 [README](../README.md)。支持的图片服务使用 [imageMogr2 等比缩小](https://cloud.tencent.com/document/product/436/121486)，高清请求按当前显示模式生成。验证目录中的截图用于展示界面，不构成对影片图片的授权。
 
-兜底影院背景由内置 imagegen 的文本生图模式生成。应用包含[影院宽图](../app/src/main/res/drawable-nodpi/topic_cinema.webp)与[缩略图](../app/src/main/res/drawable-nodpi/thumb_cinema.webp)。下面是生成时的完整提示词。
+兜底影院背景由内置 imagegen 的文本生图模式生成。应用包含[影院宽图](../app/src/main/res/drawable-nodpi/topic_cinema.webp)与[缩略图](../app/src/main/res/drawable-nodpi/thumb_cinema.webp)。原图的完整提示词见[影院背景的生成提示词](#影院背景的生成提示词)。
+
+## 按窗口比例选择构图
+
+旋转、分屏或改变窗口大小时，应用按当前窗口的宽高比选择构图。长竖屏小于 0.68，平板和近方屏从 0.68 到小于 1.5，宽屏从 1.5 到小于 2，超宽屏从 2 起。每个主题只保存一个选择，换屏时仍是同一场景。自选图片使用原图等比居中裁切。
+
+| 主题 | 长竖屏 | 平板和近方屏 | 宽屏原图 | 超宽屏 |
+| --- | --- | --- | --- | --- |
+| 放映厅 | [tall](../app/src/main/res/drawable-nodpi/topic_cinema_tall.webp) | [tablet](../app/src/main/res/drawable-nodpi/topic_cinema_tablet.webp) | [wide](../app/src/main/res/drawable-nodpi/topic_cinema.webp) | [scope](../app/src/main/res/drawable-nodpi/topic_cinema_scope.webp) |
+| 星际晨光 | [tall](../app/src/main/res/drawable-nodpi/topic_orbit_tall.webp) | [tablet](../app/src/main/res/drawable-nodpi/topic_orbit_tablet.webp) | [wide](../app/src/main/res/drawable-nodpi/topic_orbit.webp) | [scope](../app/src/main/res/drawable-nodpi/topic_orbit_scope.webp) |
+| 林间列车 | [tall](../app/src/main/res/drawable-nodpi/topic_forest_tall.webp) | [tablet](../app/src/main/res/drawable-nodpi/topic_forest_tablet.webp) | [wide](../app/src/main/res/drawable-nodpi/topic_forest.webp) | [scope](../app/src/main/res/drawable-nodpi/topic_forest_scope.webp) |
+| 山间云海 | [tall](../app/src/main/res/drawable-nodpi/topic_dawn_tall.webp) | [tablet](../app/src/main/res/drawable-nodpi/topic_dawn_tablet.webp) | [wide](../app/src/main/res/drawable-nodpi/topic_dawn.webp) | [scope](../app/src/main/res/drawable-nodpi/topic_dawn_scope.webp) |
+| 雨夜窗边 | [tall](../app/src/main/res/drawable-nodpi/topic_rain_tall.webp) | [tablet](../app/src/main/res/drawable-nodpi/topic_rain_tablet.webp) | [wide](../app/src/main/res/drawable-nodpi/topic_rain.webp) | [scope](../app/src/main/res/drawable-nodpi/topic_rain_scope.webp) |
+
+对应的小图在同一目录，文件名将 `topic_` 换为 `thumb_`。先显示同构图小图，再异步解码当前窗口所需的大图。手机导航栏的明暗渐变延伸到屏幕边缘，字标、时钟和操作按钮单独避开摄像头和系统栏。
+
+### 新增背景的生成提示词
+
+用内置 imagegen 将每个主题的宽屏原图作为参考，分别重新构图。每次输入由一个画幅段落、一个场景段落和通用约束组成，依次用换行连接。生成后转为 WebP，并为每张新图制作长边 320 像素的缩略图。
+
+#### 画幅
+
+**tall**
+
+Create a new TALL PORTRAIT 9:20 phone wallpaper, ideally 960 by 2112. Recompose this photograph vertically, opening up the ceiling, sky or foreground as appropriate so the scene feels deliberately photographed vertically. Put the focal point at 64% from the left and 27% down the canvas. Keep it within the upper third with breathing space from all edges. Keep the top 10% subtly shaded for a wordmark and the lower half richly detailed but naturally falling into dark, quiet shadows for a mobile film catalog overlay.
+
+**tablet**
+
+Create a new near-SQUARE 1:1 photograph for both vertical and horizontal tablet windows with a centered crop to either 3:4 or 4:3. Put the focal point at 66% across, 34% from the top, well inside a central crop with generous headroom and footroom. Keep the left third and the lower third naturally dark and uncluttered for an interface to be added later.
+
+**scope**
+
+Create a new cinematic ULTRAWIDE panorama, 21:9 landscape, ideally 2240 by 960 pixels. Extend this scene to the left with naturally darker, quieter space that echoes its atmosphere. Place the focal point at 74% across and 35% from the top. Retain the large subject on the right, visible and balanced within the middle vertical band, leaving the lower third naturally shaded. All details at natural proportions.
+
+#### 场景
+
+**放映厅**
+
+An empty grand art deco cinema with dark red velvet chairs, warm wall sconces, gold trim, and ONE working vintage film projector seen in its projection booth. The glowing projector lens is the focal point. Its softly defined golden light shaft passes from the right toward the left through drifting dust.
+
+**星际晨光**
+
+A magnificent blue planet with a cobalt atmospheric arc and intricate white cloud swirls, rising against silent midnight space with very few stars. The tiny sunrise at the planet's rim is the focal point.
+
+**林间列车**
+
+A single vintage emerald green passenger train with brass trim, two warm headlamps and illuminated windows crossing a mossy old stone viaduct in a misty cedar forest. Its front is the focal point. Mist and layers of deep jade mountains, beautiful light, believable scale and anatomy of the train.
+
+**山间云海**
+
+Huangshan at dawn. The focal point is one elegant windswept pine silhouetted on a granite pinnacle above layers of peach and purple clouds. A small warm apricot sun to its right. Preserve delicate natural light, mist and vast space.
+
+**雨夜窗边**
+
+One realistic fluffy ginger cat sitting on the wooden sill beside a rain-covered window, calm and gazing right at turquoise, pink and amber reflections in the distant city. Its head in profile is the focal point. Dark interior, glistening raindrops, detailed fine fur lit by amber rim light.
+
+#### 通用约束
+
+The attached image is the edit target. Preserve its setting, photographic realism, specific color grade, cinematic lighting, textures and identity. Change framing and scene extent only. Produce ONE full-bleed image without panels, borders, text, graphics, logos, watermarks, characters, people or UI. Avoid stretching, distorted geometry and mirror repetition.
 
 ## 影院背景的生成提示词
 

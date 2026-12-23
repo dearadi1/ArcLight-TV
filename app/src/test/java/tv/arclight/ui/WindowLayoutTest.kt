@@ -15,6 +15,28 @@ class WindowLayoutTest {
         assertEquals(3, shelfStart(2, false, 3, 1))
     }
 
+    @Test fun theWindowSelectsACompositionAcrossRotationSplitScreenAndSquareDisplays() {
+        for ((size, expected) in listOf(
+            (0 to 0) to WallpaperFormat.WIDE,
+            (67 to 100) to WallpaperFormat.TALL,
+            (68 to 100) to WallpaperFormat.TABLET,
+            (149 to 100) to WallpaperFormat.TABLET,
+            (150 to 100) to WallpaperFormat.WIDE,
+            (199 to 100) to WallpaperFormat.WIDE,
+            (200 to 100) to WallpaperFormat.SCOPE,
+            (720 to 1600) to WallpaperFormat.TALL,
+            (1080 to 1920) to WallpaperFormat.TALL,
+            (1200 to 1920) to WallpaperFormat.TALL,
+            (1536 to 2048) to WallpaperFormat.TABLET,
+            (1080 to 1080) to WallpaperFormat.TABLET,
+            (2048 to 1536) to WallpaperFormat.TABLET,
+            (1920 to 1200) to WallpaperFormat.WIDE,
+            (3840 to 2160) to WallpaperFormat.WIDE,
+            (2160 to 1080) to WallpaperFormat.SCOPE,
+            (2560 to 1080) to WallpaperFormat.SCOPE,
+        )) assertEquals(size.toString(), expected, wallpaperFormat(size.first, size.second))
+    }
+
     @Test fun handsetsAndPortraitTabletsReserveTheHeaderAndDock() {
         for ((w, h) in listOf(320 to 480, 360 to 800, 412 to 915, 600 to 960, 768 to 1024)) {
             val window = WindowLayout(w.dp, h.dp)
