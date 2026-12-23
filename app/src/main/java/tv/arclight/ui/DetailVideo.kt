@@ -25,13 +25,13 @@ internal const val PREVIEW_DELAY_MS = 1250L
  * display. A focus move over the controls does not restart this effect. */
 @Composable
 internal fun DetailVideo(
-    vm: Theater, choice: Choice, saved: SavedItem?, position: Long, enabled: Boolean, modifier: Modifier = Modifier,
+    vm: Theater, choice: Choice, saved: SavedItem?, position: Long, modifier: Modifier = Modifier,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by lifecycle.currentStateAsState()
     var diskOnly by remember(choice, vm.downloadDetail) { mutableStateOf(vm.downloadDetail || saved != null) }
     if (saved != null && !diskOnly) SideEffect { diskOnly = true }
-    if (!enabled || !LocalFront.current || state != Lifecycle.State.RESUMED) return
+    if (!LocalFront.current || state != Lifecycle.State.RESUMED) return
     if (saved?.playable == false || saved == null && (diskOnly || !vm.app.online)) return
 
     // A progress update changes SavedItem but not the request or generation.

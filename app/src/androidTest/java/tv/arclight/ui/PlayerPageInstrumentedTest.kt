@@ -29,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import tv.arclight.ArcLightApp
 import tv.arclight.MainActivity
+import tv.arclight.Page
 import tv.arclight.Theater
 import tv.arclight.data.*
 import org.junit.Assert.*
@@ -100,6 +101,104 @@ class PlayerPageInstrumentedTest {
         send(MotionEvent.ACTION_DOWN)
         SystemClock.sleep(hold)
         send(MotionEvent.ACTION_UP)
+    }
+
+    // The slide-in and an accessibility refresh can temporarily expose only part
+    // of the row. Use the same complete, settled snapshot for layout and taps.
+    private fun settledControls(primary: String): Map<String, Rect> {
+        val names = setOf("退出", "后退 10 秒", primary, "前进 10 秒", "播放设置")
+        var previous = emptyMap<String, Rect>()
+        until("Playback buttons did not settle with $primary visible") { labels ->
+            val current = labels.filterKeys { it in names }
+            val ready = current.size == names.size && current.values.none { it.isEmpty } && current == previous
+            previous = current
+            ready
+        }
+        return previous
+    }
+
+    @Test fun touchControlsFitAndStayIndependentOfPlayback() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { ViewModelProvider(it)[Theater::class.java].sample() }
+            until("Missing opening timeline") { "播放进度" in it }
+            scenario.touch()
+            val visible = settledControls("暂停")
+            val buttons = visible.values.toList()
+            for ((i, rect) in buttons.withIndex()) {
+                assertFalse(rect.isEmpty)
+                assertFalse("Overlapping controls at $rect", buttons.take(i).any { Rect.intersects(it, rect) })
+            }
+            scenario.touch(visible.getValue("暂停"))
+            until("Touching pause also hid the controls") { "播放" in it && "播放设置" in it }
+            scenario.touch()
+            until("Expected a compact pause after a tap") { "已暂停" in it && "播放设置" !in it }
+            scenario.touch()
+            scenario.touch(settledControls("播放").getValue("退出"))
+            until("One tap on exit must leave the paused player without confirmation") {
+                "首页" in it && "退出" !in it && PLAYER_EXIT_HINT !in it
+            }
+        }
+    }
+
+    @Test fun doubleTapTogglesPlaybackWithoutTogglingTheControls() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun twice() {
+                // Avoid waiting for an idle activity between taps on a busy decoder.
+                var x = 0f
+                var y = 0f
+                scenario.onActivity {
+                    x = it.window.decorView.width * .5f
+                    y = it.window.decorView.height * .25f
+                }
+                repeat(2) { index ->
+                    if (index > 0) SystemClock.sleep(65)
+                    val down = SystemClock.uptimeMillis()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                        event.source = InputDevice.SOURCE_TOUCHSCREEN
+                        try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+                        if (action == MotionEvent.ACTION_DOWN) SystemClock.sleep(35)
+                    }
+                }
+            }
+            scenario.onActivity { ViewModelProvider(it)[Theater::class.java].sample() }
+            until("The sample must be playing") { "播放进度" in it && "00:01" in it }
+            twice()
+            until("Double tapping the picture must pause without opening the bar") {
+                "已暂停" in it && "暂停进度" in it && "播放设置" !in it
+            }
+            twice()
+            until("A second double tap must resume playback") {
+                "已暂停" !in it && "暂停进度" !in it && "播放设置" !in it
+            }
+            scenario.touch()
+            until("A single tap still opens the controls") { "暂停" in it && "播放设置" in it }
+            twice()
+            until("Pausing must leave the full controls visible") { "播放" in it && "播放设置" in it }
+            twice()
+            until("Resuming must leave the full controls visible") { "暂停" in it && "播放设置" in it }
+        }
+    }
+
+    @Test fun menuExitButtonReturnsToTheOriginWithOneConfirm() {
+        fun key(code: Int) = instrumentation.sendKeyDownUpSync(code)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                val vm = ViewModelProvider(it)[Theater::class.java]
+                vm.open(Page.SITES)
+                vm.sample()
+            }
+            until("The sample must be playing") { "播放进度" in it && "00:20" in it }
+            key(KeyEvent.KEYCODE_MENU)
+            until("Menu opens the full controls") { "暂停" in it && "退出" in it }
+            // Pause -> rewind -> speed -> exit, including when controls wrap onto two rows.
+            SystemClock.sleep(350)
+            repeat(3) { key(KeyEvent.KEYCODE_DPAD_LEFT) }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            until("One confirm must return directly to the source page") {
+                "片源与设置" in it && "退出" !in it && PLAYER_EXIT_HINT !in it
+            }
+        }
     }
 
     @Test fun touchHoldOpensCardOptionsWithoutActivatingTheCardOnRelease() {

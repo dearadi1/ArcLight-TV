@@ -40,7 +40,8 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
     Box(Modifier.fillMaxSize()) {
         val artwork = rememberCinemaArt(film, settleMs = 150)
         Backdrop(film, Modifier.matchParentSize(), detail = true, art = artwork)
-        DetailVideo(vm, choice, preview, pos, dialog.isEmpty(), Modifier.matchParentSize())
+        // Browsing an overlay doesn't change the episode or the preview's lifetime.
+        DetailVideo(vm, choice, preview, pos, Modifier.matchParentSize())
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = Edge)
             .padding(top = if (layout.compact) 10.dp else 24.dp)) {
             Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically,

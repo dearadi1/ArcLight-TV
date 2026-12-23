@@ -221,11 +221,15 @@ class Theater(application: Application) : AndroidViewModel(application) {
 
     fun leaveFolder() { downloadFolder = null }
 
+    fun leavePlayer() {
+        if (page == Page.PLAYER) open(beforePlayer)
+    }
+
     fun back() {
         when {
             busy -> { screenJob?.cancel(); busy = false }
             preview != null -> preview = null
-            page == Page.PLAYER -> open(beforePlayer)
+            page == Page.PLAYER -> leavePlayer()
             page == Page.DETAIL -> open(beforeDetail)
             page == Page.SAVED && downloadFolder != null -> leaveFolder()
             page != Page.HOME -> open(Page.HOME)
