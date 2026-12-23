@@ -44,7 +44,7 @@ class WallpaperInstrumentedTest {
         }
         val deadline = SystemClock.elapsedRealtime() + 4000
         while (SystemClock.elapsedRealtime() < deadline) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow
+            val root = instrumentation.uiAutomation.activeRoot()
             if (root != null && matches(root)) return
             SystemClock.sleep(50)
         }

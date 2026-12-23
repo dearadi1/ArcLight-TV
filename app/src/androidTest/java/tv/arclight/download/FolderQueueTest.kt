@@ -92,7 +92,7 @@ class FolderQueueTest {
             } && list.any { it.reason == STOP_PLAYBACK } }
             assertEquals(1, playing.count { it.state == Download.STATE_DOWNLOADING })
             assertEquals(STOP_USER, playing.single { it.meta.year == "1993" }.reason)
-            assertEquals(DEFAULT_THREADS, withContext(main) { store.effectiveThreads })
+            assertEquals(if (app.profile.limited) 3 else DEFAULT_THREADS, withContext(main) { store.effectiveThreads })
             val waiting = playing.single { it.reason == STOP_PLAYBACK }
             assertTrue(waiting.bytes > 0)
             app.sources.downloadEpisodes(4)
@@ -142,7 +142,10 @@ class FolderQueueTest {
             }
             app.sources.downloadThreads(settings.downloadThreads)
             setParallel(settings.downloadEpisodes)
-            if (!settings.allowHttp) app.sources.allowHttp(false)
+            if (!settings.allowHttp) {
+                app.sources.allowHttp(false)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { !it.allowHttp } }
+            }
             await { it.isEmpty() }
         }
     }

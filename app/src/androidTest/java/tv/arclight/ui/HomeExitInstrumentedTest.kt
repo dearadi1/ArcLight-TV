@@ -33,7 +33,7 @@ class HomeExitInstrumentedTest {
         }
         val deadline = SystemClock.elapsedRealtime() + 6000
         do {
-            if (instrumentation.uiAutomation.rootInActiveWindow?.let { matches(it) } == true) return
+            if (instrumentation.uiAutomation.activeRoot()?.let { matches(it) } == true) return
             SystemClock.sleep(50)
         } while (SystemClock.elapsedRealtime() < deadline)
         fail("Missing control $label (focused=$focused)")

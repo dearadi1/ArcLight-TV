@@ -22,8 +22,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.io.IOException
-import tv.arclight.download.DEFAULT_THREADS
-import tv.arclight.download.DEFAULT_EPISODES
 import tv.arclight.download.episodeOptions
 import tv.arclight.download.threadOptions
 
@@ -41,17 +39,17 @@ private val cleanup = booleanPreferencesKey("remove_watched_on_exit")
 const val MAX_HISTORY = 500
 const val MAX_FAVORITES = 500
 
-class SiteStore(context: Context, scope: CoroutineScope) {
+class SiteStore(context: Context, scope: CoroutineScope, defaults: Settings = Settings()) {
     private val store = context.config
     val state = store.data.map { prefs ->
         SiteParser.saved(prefs[current], prefs.contains(backup), prefs[switch] ?: true)
-            .copy(reducedMotion = prefs[motion] ?: false,
+            .copy(reducedMotion = prefs[motion] ?: defaults.reducedMotion,
                 wallpaper = Wallpaper.restore(prefs[background]),
                 wallpaperFile = prefs[picture].orEmpty(),
                 removeWatchedOnExit = prefs[cleanup] ?: true,
-                downloadEpisodes = prefs[parallel]?.takeIf { it in episodeOptions } ?: DEFAULT_EPISODES,
-                downloadThreads = prefs[threads]?.takeIf { it in threadOptions } ?: DEFAULT_THREADS)
-    }.catch { e -> if (e is IOException) emit(Settings()) else throw e }
+                downloadEpisodes = prefs[parallel]?.takeIf { it in episodeOptions } ?: defaults.downloadEpisodes,
+                downloadThreads = prefs[threads]?.takeIf { it in threadOptions } ?: defaults.downloadThreads)
+    }.catch { e -> if (e is IOException) emit(defaults) else throw e }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     suspend fun replace(preview: Preview, allowPlain: Boolean) {

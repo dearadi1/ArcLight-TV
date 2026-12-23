@@ -1,10 +1,10 @@
 package tv.arclight.ui
 
 import android.graphics.Rect
-import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import tv.arclight.ArcLightApp
 import tv.arclight.MainActivity
 import tv.arclight.Theater
@@ -43,13 +44,13 @@ class PlayerPageInstrumentedTest {
     }
 
     private fun labels(): Map<String, Rect> {
-        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return emptyMap()
+        val root = instrumentation.uiAutomation.activeRoot() ?: return emptyMap()
         val found = mutableMapOf<String, Rect>()
         fun read(node: AccessibilityNodeInfo) {
             // Android may keep a cached copy of the focused slider across
             // seeks even though the decoder has delivered the new frame.
             if (!node.refresh()) return
-            val state = if (Build.VERSION.SDK_INT >= 30) node.stateDescription else null
+            val state = AccessibilityNodeInfoCompat.wrap(node).stateDescription
             for (s in listOfNotNull(node.text, node.contentDescription, state)) {
                 found[s.toString()] = Rect().also { node.getBoundsInScreen(it) }
             }
@@ -280,7 +281,10 @@ class PlayerPageInstrumentedTest {
             delay(350)
             app.library.get(show.key)?.let { app.library.forget(it) }
             app.skips.setAuto(original.automatic)
-            if (!prefs.allowHttp) app.sources.allowHttp(false)
+            if (!prefs.allowHttp) {
+                app.sources.allowHttp(false)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { !it.allowHttp } }
+            }
         }
     }
 
@@ -390,7 +394,10 @@ class PlayerPageInstrumentedTest {
         } finally {
             delay(400)
             app.library.get(film.key)?.let { app.library.forget(it) }
-            if (!prefs.allowHttp) app.sources.allowHttp(false)
+            if (!prefs.allowHttp) {
+                app.sources.allowHttp(false)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { !it.allowHttp } }
+            }
         }
     }
 }

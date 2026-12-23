@@ -23,7 +23,8 @@ import tv.arclight.download.OfflineStore
 
 class ArcLightApp : Application(), SingletonImageLoader.Factory {
     val appScope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
-    val sources by lazy { SiteStore(this, appScope) }
+    internal val profile by lazy { DeviceProfile.detect(this) }
+    val sources by lazy { SiteStore(this, appScope, profile.defaults) }
     internal val wallpaper by lazy { DeviceWallpaper(this, sources) }
     internal val skips by lazy { SkipStore(this) }
     val library by lazy { Room.databaseBuilder(this, LibraryDb::class.java, "library.db").build().library() }
@@ -44,7 +45,7 @@ class ArcLightApp : Application(), SingletonImageLoader.Factory {
         .memoryCache {
             // The active hero is held by the UI. Don't also pin several decoded UHD
             // frames while the video decoder and offline service share this process.
-            MemoryCache.Builder().maxSizeBytes(minOf(32L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8)).build()
+            MemoryCache.Builder().maxSizeBytes(profile.imageCacheBytes(Runtime.getRuntime().maxMemory())).build()
         }
         .components {
             add(OkHttpNetworkFetcherFactory(callFactory = { network.client() },

@@ -65,7 +65,13 @@ internal class DetailPreview(
             val load = DefaultLoadControl.Builder()
                 .setBufferDurationsMsForStreaming(2500, 7000, 450, 900)
                 .setBufferDurationsMsForLocalPlayback(1500, 5500, 250, 650)
-                .setTargetBufferBytes(8 * 1024 * 1024).build()
+                .setTargetBufferBytes((if (app.profile.limited) 3 else 8) * 1024 * 1024)
+                .apply {
+                    if (app.profile.limited) {
+                        setPrioritizeTimeOverSizeThresholdsForLocalPlayback(false)
+                        setPrioritizeTimeOverSizeThresholdsForStreaming(false)
+                    }
+                }.build()
             val decoder = ExoPlayer.Builder(app, DefaultRenderersFactory(app).setEnableDecoderFallback(true))
                 .setLoadControl(load).setAudioAttributes(AudioAttributes.DEFAULT, false).build()
             player = decoder
@@ -74,7 +80,7 @@ internal class DetailPreview(
             decoder.trackSelectionParameters = decoder.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .setMaxVideoSize(1280, 720)
+                .apply { if (app.profile.limited) setMaxVideoSize(854, 480) else setMaxVideoSize(1280, 720) }
                 .build()
             decoder.setVideoSurface(surface)
             decoder.setMediaSource(source, position)

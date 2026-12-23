@@ -1,5 +1,6 @@
 package tv.arclight.ui
 
+import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
@@ -21,7 +22,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
 import coil3.SingletonImageLoader
@@ -181,7 +181,9 @@ internal fun displayArtSize(): ArtSize? {
         mode = view.display?.mode
         onDispose { manager.unregisterDisplayListener(listener) }
     }
+    val profile = (view.context.applicationContext as ArcLightApp).profile
     return artSize(mode?.physicalWidth ?: 0, mode?.physicalHeight ?: 0, window.width, window.height)
+        ?.let(profile::artwork)
 }
 
 private data class Art(
@@ -222,7 +224,7 @@ private fun cinemaFrame(photo: ImageBitmap, detail: Boolean, width: Int): ImageB
     val height = width * 9 / 16
     // The opaque base below covers the whole frame. Mark it as such so the
     // renderer can skip blending it against the window during card movement.
-    val result = createBitmap(width, height, hasAlpha = false)
+    val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { setHasAlpha(false) }
     val canvas = android.graphics.Canvas(result)
     val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
     val rect = android.graphics.Rect(0, 0, width, height)
@@ -307,6 +309,7 @@ internal fun Backdrop(
     val motion = LocalMotion.current
     val display = LocalArtSize.current ?: return
     val width = display.width
+    val limited = (context.applicationContext as ArcLightApp).profile.limited
     val direct = width > 1920 || display.height > 1080
     val input = LocalTravel.current
     val request = remember(film?.poster, film?.backdrop, art, display, detail, home) {
@@ -334,7 +337,7 @@ internal fun Backdrop(
                 .allowHardware(direct && !portrait)
                 .size(if (portrait) short else width, if (portrait) width else short)
                 .scale(Scale.FIT)
-                .precision(Precision.INEXACT)
+                .precision(if (limited) Precision.EXACT else Precision.INEXACT)
                 .memoryCacheKey("cinema-${width}x$short:$model")
                 .apply { if (!direct) memoryCachePolicy(CachePolicy.READ_ONLY) }.build()
             val result = loader.execute(source) as? SuccessResult
@@ -355,7 +358,8 @@ internal fun Backdrop(
             }
             val focus = if (pixels.width >= pixels.height * 1.36f) null else withContext(Dispatchers.Default) {
                 val bmp = pixels.asAndroidBitmap()
-                if (bmp.config == android.graphics.Bitmap.Config.HARDWARE) .274f else focalHeight(bmp.scale(54, 60))
+                if (android.os.Build.VERSION.SDK_INT >= 26 && bmp.config == android.graphics.Bitmap.Config.HARDWARE)
+                    .274f else focalHeight(bmp.scale(54, 60))
             }
             return Art(request, pixels, false, portraitFocus = focus)
         }

@@ -49,6 +49,12 @@ class DetailPreviewInstrumentedTest {
     private lateinit var window: Window
 
     private fun frame(): Bitmap {
+        if (android.os.Build.VERSION.SDK_INT < 26) {
+            val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            val result = Bitmap.createScaledBitmap(screen, 320, 180, true)
+            if (screen !== result) screen.recycle()
+            return result
+        }
         val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
         val done = CountDownLatch(1)
         var status = -1
@@ -186,7 +192,10 @@ class DetailPreviewInstrumentedTest {
             withTimeout(8000) { store.entries.first { it.isEmpty() } }
             app.sources.downloadEpisodes(prefs.downloadEpisodes)
             app.sources.removeWatchedOnExit(prefs.removeWatchedOnExit)
-            if (!prefs.allowHttp) app.sources.allowHttp(false)
+            if (!prefs.allowHttp) {
+                app.sources.allowHttp(false)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { !it.allowHttp } }
+            }
         }
     }
 }

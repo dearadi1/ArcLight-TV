@@ -1,6 +1,6 @@
 # 弧光安装指南
 
-适用于 Android 8.0（API 26）及以上的 Android TV 和安卓投影仪。源码命名空间为 `tv.arclight`。为保留已安装应用的数据和桌面入口，安装标识仍为 `me.dearadi.yingjian`。安装后即使没有片源，也可以用内置的“声画测试”检查播放效果。
+当前源码支持 Android 7.0（API 24）及以上的 Android TV 和安卓投影仪。源码命名空间为 `tv.arclight`。为保留已安装应用的数据和桌面入口，安装标识仍为 `me.dearadi.yingjian`。安装后即使没有片源，也可以用内置的“声画测试”检查播放效果。
 
 用户可以复制 [README 中的提示词](../README.md#让-agent-帮你安装)。Agent 负责在电脑上获取安装包、连接设备、安装和验证。需要遥控器操作、配对或授权时，请逐步引导用户。只操作用户确认的设备，保留原应用和数据。
 
@@ -53,12 +53,12 @@ adb -s SERIAL shell getprop ro.build.version.sdk
 adb -s SERIAL shell pm path me.dearadi.yingjian
 ```
 
-第一条命令返回的数字低于 26 时停止安装。第二条命令若返回 `package:` 开头的路径，说明设备上已有弧光。
+第一条命令返回的数字必须达到待安装 APK 的 `minSdkVersion`。当前源码构建的最低版本是 24，旧版 APK 可能仍要求 26。第二条命令若返回 `package:` 开头的路径，说明设备上已有弧光。
 
 安装前核对 APK 的包名、版本和签名。可用 SDK Build-Tools 中的 `aapt2 dump badging "APK_PATH"` 查看包信息，用 [`apksigner verify --print-certs "APK_PATH"`](https://developer.android.com/tools/apksigner) 验证签名。包名不符或签名验证失败时停止安装。
 
 - 首次安装用 `adb -s SERIAL install "APK_PATH"`。
-- 已安装时，用 `adb -s SERIAL shell dumpsys package me.dearadi.yingjian` 查看 `versionName` 和 `versionCode`。版本相同可直接验证。升级使用 `adb -s SERIAL install -r "APK_PATH"` 保留数据。**不要降级、卸载或清空应用数据。**
+- 已安装时，用 `adb -s SERIAL shell dumpsys package me.dearadi.yingjian` 查看 `versionName` 和 `versionCode`。同一版本号可能有不同的开发构建，请一起核对 APK 摘要。升级使用 `adb -s SERIAL install -r "APK_PATH"` 保留数据。**不要降级、卸载或清空应用数据。**
 
 ## 4. 验证和收尾
 

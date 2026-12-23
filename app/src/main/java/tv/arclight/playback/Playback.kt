@@ -71,7 +71,16 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         private set
 
     val player = ExoPlayer.Builder(app, DefaultRenderersFactory(app).setEnableDecoderFallback(true))
-        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMsForStreaming(12_000, 25_000, 1500, 2500).build())
+        .setLoadControl(DefaultLoadControl.Builder().apply {
+            setBufferDurationsMsForStreaming(12_000, 25_000, 1500, 2500)
+            // Keep startup and rebuffer thresholds. Limit compressed sample queues on small heaps
+            // for local files as well as streams. Never restrict the viewer's video resolution.
+            app.profile.bufferMiB?.let {
+                setTargetBufferBytes(it * 1024 * 1024)
+                setPrioritizeTimeOverSizeThresholdsForLocalPlayback(false)
+                setPrioritizeTimeOverSizeThresholdsForStreaming(false)
+            }
+        }.build())
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
         .setHandleAudioBecomingNoisy(true)
         .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
