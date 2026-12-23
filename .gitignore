@@ -26,7 +26,14 @@ captures/
 outputs/
 *.local.json
 *source*.json
-# Keep local research, screenshots and validation exports out of Git.
-/docs/
+# Keep raw test exports local. Only publish screenshots used in the guides.
+/docs/**/evidence/*
+!/docs/archive/0.7.11/evidence/menuPlay.png
+!/docs/archive/0.7.11/evidence/pausedvideo.png
+!/docs/archive/0.7.11/evidence/pausedbar.png
+!/docs/archive/0.7.11/evidence/exit.png
+!/docs/archive/0.7.11/evidence/marks.png
+!/docs/evidence/home-default.png
+!/docs/evidence/home-warning.png
 *.log
 /投影播放器内核与依赖调研.md
