@@ -24,16 +24,19 @@ fun EmptyPage(
     mark: Mark, title: String, explanation: String, focus: FocusRequester? = null,
     action: String = "", onClick: () -> Unit = {},
 ) {
-    Box(Modifier.fillMaxSize().padding(bottom = 32.dp), Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(72.dp).glass(36.dp, Color(0x9C282931)), Alignment.Center) {
-                Symbol(mark, Ink, 32.dp)
+    val short = LocalLayout.current.short
+    Box(Modifier.fillMaxSize().padding(bottom = if (short) 6.dp else 32.dp), Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 10.dp)) {
+            Box(Modifier.size(if (short) 42.dp else 72.dp).glass(36.dp, Color(0x9C282931)), Alignment.Center) {
+                Symbol(mark, Ink, if (short) 22.dp else 32.dp)
             }
             Label(title, 21, bold = true)
             if (explanation.isNotBlank()) Label(explanation, 15, Secondary, lines = 2)
             if (action.isNotBlank()) {
-                Spacer(Modifier.height(5.dp))
-                Action(action, if (mark == Mark.SEARCH && action == "管理片源") Mark.SITES else Mark.SEARCH, modifier = Modifier.focusAt(focus).upToTabs(), onClick = onClick)
+                if (!short) Spacer(Modifier.height(5.dp))
+                Action(action, if (mark == Mark.SEARCH && action == "管理片源") Mark.SITES else Mark.SEARCH,
+                    modifier = Modifier.focusAt(focus).upToTabs(), keepLabel = LocalLayout.current.compact, onClick = onClick)
             }
         }
     }
@@ -41,6 +44,7 @@ fun EmptyPage(
 
 @Composable
 fun Search(vm: Theater, settings: Settings) {
+    val layout = LocalLayout.current
     val state = vm.search
     val siteCount = settings.searchSites(SearchMode.MANUAL).size
     val keyboard = LocalSoftwareKeyboardController.current
@@ -70,7 +74,7 @@ fun Search(vm: Theater, settings: Settings) {
                 box.requestFocus()
             }
             if (sources.isNotEmpty()) Action(sources.find { it.siteKey == filter }?.siteName ?: "全部片源", Mark.TUNE,
-                modifier = Modifier.widthIn(max = 183.dp).upToTabs()) { listOpen = true }
+                modifier = Modifier.widthIn(max = 183.dp).upToTabs(), iconOnly = layout.narrow) { listOpen = true }
         }
         if (state.query.isBlank()) {
             val hot = vm.chartRows.firstOrNull { it.chart == Chart.MOVIES } ?: vm.chartRows.firstOrNull()
@@ -78,7 +82,7 @@ fun Search(vm: Theater, settings: Settings) {
                 Label(hot.chart.label, 21, bold = true, modifier = Modifier.padding(top = 25.dp, bottom = 9.dp))
                 val grid = rememberLazyGridState()
                 OnJumpToTop { grid.requestScrollToItem(0) }
-                LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), state = grid, contentPadding = PaddingValues(5.dp, 7.dp, 5.dp, 24.dp),
+                LazyVerticalGrid(GridCells.Fixed(layout.suggestions), Modifier.fillMaxSize(), state = grid, contentPadding = PaddingValues(5.dp, 7.dp, 5.dp, 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(15.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                     items(hot.items, key = { it.id }) { entry ->
                         Tile(Modifier.fillMaxWidth().height(61.dp), radius = 13.dp,
@@ -120,7 +124,7 @@ fun Search(vm: Theater, settings: Settings) {
                     LaunchedEffect(state.query, filter) {
                         if (selected < 0) grid.scrollToItem(0)
                     }
-                    LazyVerticalGrid(GridCells.Fixed(6), state = grid, contentPadding = PaddingValues(6.dp, 8.dp, 6.dp, 30.dp),
+                    LazyVerticalGrid(GridCells.Fixed(layout.posters), state = grid, contentPadding = PaddingValues(6.dp, 8.dp, 6.dp, 30.dp),
                         horizontalArrangement = Arrangement.spacedBy(17.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         items(results, key = { it.key }) { film ->
                             FilmCard(film, focus = focus.takeIf { film.key == vm.selectedResult }) { vm.details(film) }
@@ -150,8 +154,10 @@ fun Search(vm: Theater, settings: Settings) {
 }
 
 @Composable
-private fun FilmCard(film: Film, modifier: Modifier = Modifier, focus: FocusRequester? = null, tag: String = "", click: () -> Unit) {
-    Tile(modifier.fillMaxWidth().focusAt(focus), radius = 12.dp, zoom = 1.065f, click = click) { focused ->
+private fun FilmCard(
+    film: Film, focus: FocusRequester? = null, tag: String = "", options: (() -> List<CardOption>)? = null, click: () -> Unit,
+) {
+    Tile(Modifier.fillMaxWidth().focusAt(focus), radius = 12.dp, zoom = 1.065f, options = options, click = click) { focused ->
         HighlightFilm(film, focused)
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(.715f)) {
@@ -174,17 +180,18 @@ private fun FilmCard(film: Film, modifier: Modifier = Modifier, focus: FocusRequ
 
 @Composable
 fun Collection(vm: Theater, marks: List<Bookmark>) {
+    val layout = LocalLayout.current
     var recent by remember { mutableStateOf(vm.historyTab ?: (marks.none { it.favorite } && marks.any { it.updated > 0 })) }
     var confirm by remember { mutableStateOf(false) }
-    val items = marks.filter { if (recent) it.updated > 0 else it.favorite }
+    val items = remember(marks, recent) { marks.filter { if (recent) it.updated > 0 else it.favorite } }
     val selected = items.indexOfFirst { it.key == vm.restoredCollection }
     val focus = rememberInitialFocus()
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Action("我的收藏", Mark.HEART, Modifier.upToTabs().focusAt(focus, !recent && selected < 0), chosen = !recent, small = true) { recent = false; vm.historyTab = false; vm.restoredCollection = "" }
-            Action("观看历史", Mark.CLOCK, Modifier.upToTabs().focusAt(focus, recent && selected < 0), chosen = recent, small = true) { recent = true; vm.historyTab = true; vm.restoredCollection = "" }
+            Action("我的收藏", Mark.HEART, Modifier.upToTabs().focusAt(focus, !recent && selected < 0), chosen = !recent, small = true, keepLabel = layout.compact) { recent = false; vm.historyTab = false; vm.restoredCollection = "" }
+            Action("观看历史", Mark.CLOCK, Modifier.upToTabs().focusAt(focus, recent && selected < 0), chosen = recent, small = true, keepLabel = layout.compact) { recent = true; vm.historyTab = true; vm.restoredCollection = "" }
             Spacer(Modifier.weight(1f))
-            if (recent && items.isNotEmpty()) Action("清空历史", Mark.TRASH, Modifier.upToTabs(), small = true, caution = true) { confirm = true }
+            if (recent && items.isNotEmpty()) Action("清空历史", Mark.TRASH, Modifier.upToTabs(), small = true, caution = true, iconOnly = layout.narrow) { confirm = true }
         }
         Spacer(Modifier.height(17.dp))
         if (items.isEmpty()) {
@@ -197,7 +204,7 @@ fun Collection(vm: Theater, marks: List<Bookmark>) {
                 vm.restoredCollection = ""
                 grid.requestScrollToItem(0)
             }
-            LazyVerticalGrid(GridCells.Fixed(6), state = grid, contentPadding = PaddingValues(6.dp, 8.dp, 6.dp, 30.dp),
+            LazyVerticalGrid(GridCells.Fixed(layout.posters), state = grid, contentPadding = PaddingValues(6.dp, 8.dp, 6.dp, 30.dp),
                 verticalArrangement = Arrangement.spacedBy(15.dp), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
                 items(items, key = { it.key }) { m ->
                     val tag = when {
@@ -207,8 +214,8 @@ fun Collection(vm: Theater, marks: List<Bookmark>) {
                     val open = { vm.bookmark(m) }
                     val film = m.film()
                     val display = m.chartSubject()?.let { vm.artworkFor(it) } ?: film
-                    FilmCard(display, Modifier.cardOptions(open) { vm.filmOptions(film, m.chartSubject(), m) },
-                        focus.takeIf { m.key == vm.restoredCollection }, tag, open)
+                    FilmCard(display, focus.takeIf { m.key == vm.restoredCollection }, tag,
+                        options = { vm.filmOptions(film, m.chartSubject(), m) }, click = open)
                 }
             }
         }

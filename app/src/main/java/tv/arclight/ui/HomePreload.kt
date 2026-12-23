@@ -7,7 +7,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -35,18 +34,22 @@ import tv.arclight.data.optional
 @OptIn(ExperimentalCoilApi::class)
 internal fun PreloadHome(
     vm: Theater, rows: List<List<HomeItem>>, row: Int, index: Int, settings: Settings, downloading: Boolean,
-    opening: Boolean,
+    opening: Boolean, visibleCards: Map<String, HomeItem>,
 ) {
     if (!LocalFront.current) return
     val display = LocalArtSize.current ?: return
     val owner = LocalLifecycleOwner.current
     val input = LocalTravel.current
-    val width = with(LocalDensity.current) { 111.dp.roundToPx() }
-    val height = with(LocalDensity.current) { 145.dp.roundToPx() }
-    val plan by rememberUpdatedState(remember(rows, row, index, opening) { homePlan(rows, row, index, opening) })
+    val layout = LocalLayout.current
+    val width = with(LocalDensity.current) { layout.cardWidth.roundToPx() }
+    val height = with(LocalDensity.current) { layout.cardHeight.roundToPx() }
+    val limited = vm.app.profile.limited
+    val plan by rememberUpdatedState(remember(rows, row, index, opening, limited) {
+        homePlan(rows, row, index, opening, limited)
+    })
     val busy by rememberUpdatedState(downloading)
     val app = vm.app
-    LaunchedEffect(vm, owner, display, width, height, settings.sites, settings.allowHttp) {
+    LaunchedEffect(vm, owner, display, width, height, layout.portrait, settings.sites, settings.allowHttp) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val cards = PreloadQueue()
             val backdrops = PreloadQueue()
@@ -68,17 +71,27 @@ internal fun PreloadHome(
                 }.build()
                 optional { loader.execute(request) }
             }
+            var current = plan
             launch {
-                snapshotFlow { plan }.collect {
+                snapshotFlow { if (limited) plan.withVisible(visibleCards.values) else plan }.collect {
+                    current = it
                     cards.submit(it.cards)
                     backdrops.submit(it.backgrounds)
                 }
             }
-            repeat(2) {
+            repeat(if (limited) 1 else 2) {
                 launch {
                     while (isActive) {
                         val item = cards.next()
-                        val nearby = item.key in plan.near
+                        if (limited) {
+                            while (input.rapid()) delay(160)
+                            if (busy) delay(400)
+                            if (item.key !in current.near) {
+                                cards.release(item)
+                                continue
+                            }
+                        }
+                        val nearby = item.key in current.near
                         if (!nearby) delay(if (busy) 1250 else 360)
                         val film = item.film ?: item.subject?.let { vm.loadArtwork(it) }
                         // While the logo is moving, visible cards already request
@@ -87,7 +100,7 @@ internal fun PreloadHome(
                     }
                 }
             }
-            launch {
+            if (!limited) launch {
                 while (isActive) {
                     delay(if (busy) 1800 else 720)
                     while (input.rapid()) delay(200)
@@ -104,7 +117,9 @@ internal fun PreloadHome(
                         continue
                     }
                     val pictures = app.cinema.find(title, online = app.online)?.forDisplay(display) ?: continue
-                    if (item in plan.backgrounds) fetch(pictures.wide.ifEmpty { pictures.poster }, false)
+                    val url = if (layout.portrait) pictures.poster.ifEmpty { pictures.wide }
+                        else pictures.wide.ifEmpty { pictures.poster }
+                    if (item in plan.backgrounds) fetch(url, false)
                     else backdrops.release(item)
                 }
             }

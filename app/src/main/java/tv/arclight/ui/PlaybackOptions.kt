@@ -1,15 +1,19 @@
 package tv.arclight.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -148,12 +152,15 @@ internal fun PlaybackOptions(
     val initial = options.indexOfFirst { it.chosen || it.child != null && it.child == restore }.coerceAtLeast(0)
     val first = rememberInitialFocus(pane)
     val isEpisodes = pane == PlayerPane.EPISODES
+    val compact = LocalLayout.current.compact
+    val margin = if (compact) PaddingValues(12.dp) else PaddingValues(start = 40.dp, top = 65.dp, bottom = 26.dp, end = 36.dp)
     Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
         0f to Color.Transparent, .42f to Color(0x18040509), 1f to Color(0xB5090A10))),
         contentAlignment = Alignment.CenterEnd) {
-        Column(Modifier.padding(start = 40.dp, top = 65.dp, bottom = 26.dp, end = 36.dp)
+        Column(Modifier.safeDrawingPadding().padding(margin)
             .width(if (isEpisodes) 422.dp else 355.dp).heightIn(max = 429.dp)
-            .glass(23.dp, Color(0xF012141A), .7f).padding(horizontal = 19.dp, vertical = 17.dp),
+            .glass(23.dp, Color(0xF012141A), .7f).pointerInput(Unit) { detectTapGestures { } }
+            .padding(horizontal = if (compact) 12.dp else 19.dp, vertical = if (compact) 10.dp else 17.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val anchor = options.isEmpty() && !isEpisodes
@@ -217,7 +224,8 @@ private fun PlaybackStats(c: Playback) {
         "缓冲记录" to "${c.count} 次  ·  ${c.seconds} 秒",
         "自动切换" to "${c.changes} 次"
     )
-    Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         details.forEach { (name, value) ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Label(name, 14, Secondary, modifier = Modifier.weight(1f))

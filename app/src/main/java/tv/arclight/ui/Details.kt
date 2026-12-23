@@ -27,6 +27,7 @@ import tv.arclight.playback.alternatives
 
 @Composable
 fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: List<SavedItem>) {
+    val layout = LocalLayout.current
     val film = choice.film
     val bookmark = library.firstOrNull { it.key == film.key }
     val saved = remember(downloads, choice) { downloads.playbackCopy(choice) }
@@ -40,31 +41,35 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
         val artwork = rememberCinemaArt(film, settleMs = 150)
         Backdrop(film, Modifier.matchParentSize(), detail = true, art = artwork)
         DetailVideo(vm, choice, preview, pos, dialog.isEmpty(), Modifier.matchParentSize())
-        Column(Modifier.fillMaxSize().padding(horizontal = Edge).padding(top = 24.dp)) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = Edge)
+            .padding(top = if (layout.compact) 10.dp else 24.dp)) {
             Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                 IconAction("返回", Mark.BACK, small = true) { vm.back() }
                 Spacer(Modifier.weight(1f))
                 if (local) {
-                    Action("在线详情与选集", Mark.GLOBE, small = true) { vm.details(film.copy(lines = emptyList())) }
+                    Action("在线详情与选集", Mark.GLOBE, small = true, keepLabel = layout.compact) { vm.details(film.copy(lines = emptyList())) }
                 } else {
-                    Action("${film.siteName}   ·   换源", Mark.SWAP, Modifier.widthIn(max = 290.dp), small = true) { dialog = "source" }
+                    Action("${film.siteName}   ·   换源", Mark.SWAP, Modifier.widthIn(max = if (layout.narrow) 218.dp else 290.dp), small = true, keepLabel = layout.compact) { dialog = "source" }
                 }
             }
-            Column(Modifier.fillMaxWidth().height(272.dp), verticalArrangement = Arrangement.Bottom) {
-                Column(Modifier.width(481.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val featureHeight = layout.detailHeight
+            Column(Modifier.fillMaxWidth().height(featureHeight), verticalArrangement = Arrangement.Bottom) {
+                Column(Modifier.width(481.dp).weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val textSize = when {
+                        layout.short -> 26
+                        layout.narrow -> 28
                         film.title.length <= 9 -> 41
                         film.title.length <= 14 -> 31
                         else -> 24
                     }
                     Text(film.title, fontSize = textSize.sp, color = Ink, fontWeight = FontWeight.Black,
-                        letterSpacing = .35.sp, lineHeight = (textSize * 1.27f).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Label(film.description.ifBlank { film.kind }, 14, Ink, true)
-                    if (film.summary.isNotBlank()) Label(film.summary, 15, Secondary, lines = 2)
-                    if (film.actors.isNotBlank()) Label("主演   ${film.actors}", 13, Secondary)
+                        letterSpacing = .35.sp, lineHeight = (textSize * 1.27f).sp, maxLines = if (layout.short) 1 else 2, overflow = TextOverflow.Ellipsis)
+                    if (featureHeight >= 128.dp) Label(film.description.ifBlank { film.kind }, 14, Ink, true)
+                    if (!layout.short && film.summary.isNotBlank()) Label(film.summary, 15, Secondary, lines = if (layout.smallCards) 1 else 2)
+                    if (!layout.smallCards && film.actors.isNotBlank()) Label("主演   ${film.actors}", 13, Secondary)
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(if (layout.short) 8.dp else 20.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     val play = if (pos > 0) "续播 ${duration(pos)}" else "播放"
                     val action = when {
@@ -75,10 +80,10 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                     }
                     IconAction(action, Mark.PLAY, Modifier.focusRequester(first), primary = true) { vm.play(choice) }
                     if (!local) IconAction("下载", Mark.SAVE) { dialog = "download" }
-                    if (!local && saved?.completed == true) Action("在线播放", Mark.GLOBE) { vm.play(choice, preferLocal = false) }
+                    if (!local && saved?.completed == true) Action("在线播放", Mark.GLOBE, iconOnly = layout.narrow) { vm.play(choice, preferLocal = false) }
                     val savedFavorite = remember(library, film) { library.favoriteFor(film) }
                     val favorite = savedFavorite != null
-                    Action(if (favorite) "已收藏" else "收藏", if (favorite) Mark.CHECK else Mark.HEART, chosen = favorite) {
+                    Action(if (favorite) "已收藏" else "收藏", if (favorite) Mark.CHECK else Mark.HEART, chosen = favorite, iconOnly = layout.narrow) {
                         vm.favorite(savedFavorite?.film() ?: film, !favorite)
                     }
                     if (film.summary.isNotEmpty() || film.actors.isNotEmpty()) {
@@ -86,7 +91,7 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                     }
                 }
             }
-            Spacer(Modifier.height(29.dp))
+            Spacer(Modifier.height(if (layout.short) 9.dp else 29.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Label(if (local) "下载选集" else "选集", 20, bold = true)
                 Label("    共 ${choice.track.episodes.size} 集", 14, Secondary)
@@ -101,7 +106,7 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                     }
                     if (pos > 0) add(duration(pos))
                 }
-                Label(episode.joinToString("  ·  "), 15, Ink, true, modifier = Modifier.widthIn(max = 570.dp))
+                Label(episode.joinToString("  ·  "), 15, Ink, true, modifier = Modifier.widthIn(max = if (layout.narrow) layout.contentWidth * .5f else 430.dp))
             }
             Spacer(Modifier.height(8.dp))
             key(film.key, choice.line) {
@@ -132,7 +137,8 @@ fun EpisodeGrid(
 ) {
     val focus = if (initialFocus) rememberInitialFocus() else null
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = choice.index)
-    LazyVerticalGrid(GridCells.Fixed(columns), modifier.fillMaxWidth(), state,
+    val cells = if (LocalLayout.current.compact) GridCells.Adaptive(100.dp) else GridCells.Fixed(columns)
+    LazyVerticalGrid(cells, modifier.fillMaxWidth(), state,
         contentPadding = PaddingValues(6.dp, 6.dp, 6.dp, 15.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         itemsIndexed(choice.track.episodes) { i, ep ->
@@ -207,12 +213,13 @@ fun DownloadSheet(choice: Choice, close: () -> Unit) {
     var quality by remember { mutableStateOf(Quality()) }
     val download = LocalDownload.current
     val first = rememberInitialFocus()
+    val compact = LocalLayout.current.compact
     Sheet("离线下载  ·  ${choice.film.title}", close, 720.dp) {
         Label("${choice.film.siteName}  ·  ${choice.track.name}", 14, Secondary)
         val isAdaptive = choice.episode.url.substringBefore('?').lowercase().let { it.endsWith(".m3u8") || it.endsWith(".mpd") } ||
             webUrl(choice.episode.url)?.queryParameter("format").equals("m3u8", true)
         if (isAdaptive) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val labels = quality.description.split("  ·  ")
                 Action(labels[0], small = true) {
                     quality = quality.copy(height = when (quality.height) { 1080 -> 720; 720 -> 480; 480 -> 0; else -> 1080 })
@@ -230,15 +237,15 @@ fun DownloadSheet(choice: Choice, close: () -> Unit) {
                 selected = if (it in selected) selected - it else selected + it
             }
         } else Label(choice.episode.label, 16, bold = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Action("加入队列（${selected.size}）", Mark.SAVE, Modifier.focusRequester(first), primary = true) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Action("加入队列（${selected.size}）", Mark.SAVE, Modifier.focusRequester(first), primary = true, keepLabel = compact) {
                 if (selected.isNotEmpty()) {
                     close()
                     download(selected.sorted().map { choice.copy(index = it) }, quality)
                 }
             }
             if (all.count() > 1) {
-                Action(if (selected.size == all.count()) "取消全选" else "全选", Mark.ALL, chosen = selected.size == all.count()) {
+                Action(if (selected.size == all.count()) "取消全选" else "全选", Mark.ALL, chosen = selected.size == all.count(), keepLabel = compact) {
                     selected = if (selected.size == all.count()) emptySet() else all.toSet()
                 }
             }

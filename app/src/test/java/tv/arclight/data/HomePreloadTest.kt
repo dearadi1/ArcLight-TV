@@ -18,6 +18,27 @@ class HomePreloadTest {
     private fun entry(i: Int) = Subject((10100 + i).toString(), "群山$i", "8.5", false)
     private fun card(i: Int) = HomeItem(subject = entry(i))
 
+    @Test fun limitedPreloadFollowsFocusWithoutUnrelatedShelvesOrExtraDecodes() {
+        val rows = listOf((0..23).map(::card), (24..47).map(::card))
+        val plan = homePlan(rows, 1, 5, limited = true)
+        assertEquals(((29..36).toList() + listOf(28, 27, 26)).map(::card), plan.cards)
+        assertTrue(plan.visibleOnly)
+        assertTrue(plan.backgrounds.isEmpty())
+        assertEquals(plan.near, plan.cards.map { it.key }.toSet())
+        assertEquals((0..7).map(::card), homePlan(rows, 0, 0, limited = true).cards)
+        assertTrue(homePlan(emptyList(), 0, 0, limited = true).cards.isEmpty())
+    }
+
+    @Test fun touchCanScrollOffTheFocusedRowWithoutStarvingVisibleCovers() {
+        val rows = listOf((0..23).map(::card), (24..47).map(::card))
+        val focus = homePlan(rows, 0, 0, limited = true)
+        val scroll = focus.withVisible(listOf(card(32), card(33), card(0)))
+        assertEquals(listOf(32, 33, 0).map(::card), scroll.cards.take(3))
+        assertEquals(10, scroll.near.size)
+        assertTrue(scroll.visibleOnly && scroll.backgrounds.isEmpty())
+        assertFalse(card(32).key in focus.near)
+    }
+
     @Test fun openingRestoresOnlyFirstScreenThenExpandsQueueWithoutRepeatingCovers() = runBlocking {
         val rows = listOf((0..19).map(::card), (20..35).map(::card))
         val intro = homePlan(rows, 0, 0, opening = true)

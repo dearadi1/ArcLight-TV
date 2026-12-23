@@ -53,6 +53,7 @@ import tv.arclight.data.Subject
 import tv.arclight.data.cinemaTitle
 
 internal val LocalArtSize = compositionLocalOf<ArtSize?> { null }
+internal val LocalWallpaperCovered = staticCompositionLocalOf<MutableState<Boolean>?> { null }
 
 /** Focused artwork and its neighbours share the same verified stills.
  * Card images keep the catalog URL independently of focus and lookup results. */
@@ -272,6 +273,16 @@ private fun DrawScope.photo(art: Art, opacity: Float, zoom: Float) {
     val w = size.width.roundToInt()
     val h = size.height.roundToInt()
     val photo = art.pixels
+    if (h > w && !art.shaded) {
+        // The portrait hero occupies the top portion of the scrolling page.
+        val scale = maxOf(w.toFloat() / photo.width, h * .68f / photo.height) * zoom
+        val rw = (photo.width * scale).roundToInt()
+        val rh = (photo.height * scale).roundToInt()
+        val y = ((h * .68f - rh) * .24f).roundToInt()
+        drawImage(photo, srcOffset = IntOffset.Zero, srcSize = IntSize(photo.width, photo.height),
+            dstOffset = IntOffset((w - rw) / 2, y), dstSize = IntSize(rw, rh), alpha = opacity, filterQuality = FilterQuality.Low)
+        return
+    }
     if (art.shaded && photo.width == w && photo.height == h && zoom == 1f) {
         drawImage(photo, alpha = opacity)
         return
@@ -310,15 +321,16 @@ internal fun Backdrop(
     val display = LocalArtSize.current ?: return
     val width = display.width
     val limited = (context.applicationContext as ArcLightApp).profile.limited
-    val direct = width > 1920 || display.height > 1080
+    val phone = LocalLayout.current.portrait
+    val direct = width > 1920 || display.height > 1080 || phone
     val input = LocalTravel.current
-    val request = remember(film?.poster, film?.backdrop, art, display, detail, home) {
-        backdropRequest(film, art, display, detail, home)
+    val request = remember(film?.poster, film?.backdrop, art, display, detail, home, phone) {
+        backdropRequest(film, art, display, detail, home, phone)
     }
     var visible by remember { mutableStateOf<Art?>(null) }
     var previous by remember { mutableStateOf<Art?>(null) }
     val amount = remember { Animatable(1f) }
-    LaunchedEffect(request) {
+    LaunchedEffect(request, direct) {
         if (request == null || visible?.key == request ||
             (visible == null && request.images.isEmpty())) return@LaunchedEffect
         if (visible != null) {
@@ -379,13 +391,23 @@ internal fun Backdrop(
         if (motion) amount.animateTo(1f, tween(390, easing = LinearOutSlowInEasing)) else amount.snapTo(1f)
         previous = null
     }
+    // A reduced-motion TV composites a single opaque frame. Keep the local
+    // wallpaper loaded but avoid drawing it and two gradients underneath.
+    if (home && !motion && LocalFront.current && visible?.shaded == true && amount.value == 1f) {
+        val covered = LocalWallpaperCovered.current
+        DisposableEffect(covered) {
+            covered?.value = true
+            onDispose { covered?.value = false }
+        }
+    }
     // Transparent while unresolved. The selected local scene stays anchored
     // under this layer, even if the display size or page changes.
     Box(modifier.drawWithCache {
-        val scene = sceneShade()
-        val portrait = Brush.horizontalGradient(0f to Night, .325f to Night,
+        val scene = if (phone) Brush.horizontalGradient(listOf(Color(0x4D05060A), Color.Transparent)) else sceneShade()
+        val portrait = if (phone) scene else Brush.horizontalGradient(0f to Night, .325f to Night,
             .47f to Color(0xB308090D), .65f to Color.Transparent)
-        val lower = lowerShade(detail)
+        val lower = if (phone) Brush.verticalGradient(0f to Color(0x5E08090C), .2f to Color.Transparent,
+            .39f to Color(0x9A08090C), .63f to Night) else lowerShade(detail)
         onDrawBehind {
             val a = previous
             val b = visible

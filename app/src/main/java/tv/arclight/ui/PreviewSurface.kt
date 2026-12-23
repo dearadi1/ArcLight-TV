@@ -21,30 +21,34 @@ import kotlin.math.roundToInt
 
 /** Anchor a 16:9 frame against the right edge. Centre a narrow frame over the
  * open area, and centre-crop extra-wide frames without stretching the video. */
-internal fun previewPlacement(view: Float, video: Float): Pair<Float, Float> {
+internal fun previewPlacement(view: Float, video: Float, portrait: Boolean = false): Pair<Float, Float> {
     val width = (video / view).takeIf { it.isFinite() && it > 0f }?.coerceIn(.08f, 8f) ?: 1f
-    val start = if (width > 1f) (1f - width) / 2 else minOf(1f - width, .70f - width / 2)
+    val start = if (portrait || width > 1f) (1f - width) / 2 else minOf(1f - width, .70f - width / 2)
     return start to width
 }
 
 /** A non-interactive texture behind the detail controls. The decoder's output
  * goes directly to a GL texture. No screenshots or per-frame CPU bitmaps. */
-internal fun previewSurface(context: Context, session: DetailPreview) = TextureView(context).apply {
-    isFocusable = false
-    isClickable = false
-    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    surfaceTextureListener = PreviewOutput(this, session)
+internal class PreviewSurface(context: Context) : TextureView(context) {
+    @Volatile var portrait = false
+    constructor(context: Context, session: DetailPreview, limited: Boolean) : this(context) {
+        isFocusable = false
+        isClickable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        surfaceTextureListener = PreviewOutput(this, session, if (limited) 854 else 1280)
+    }
 }
 
 private class PreviewOutput(
-    private val view: TextureView,
+    private val view: PreviewSurface,
     private val session: DetailPreview,
+    private val maxWidth: Int,
 ) : TextureView.SurfaceTextureListener {
     private var window: PreviewWindow? = null
     private var presented = false
 
     override fun onSurfaceTextureAvailable(output: SurfaceTexture, width: Int, height: Int) {
-        val render = PreviewWindow()
+        val render = PreviewWindow(maxWidth) { view.portrait }
         window = render
         presented = false
         render.open(output, width, height, { surface ->
@@ -75,7 +79,7 @@ private class PreviewOutput(
     }
 }
 
-private class PreviewWindow {
+private class PreviewWindow(private val maxWidth: Int, private val portrait: () -> Boolean) {
     private val thread = HandlerThread("ArcVideoEdges").apply { start() }
     private val handler = Handler(thread.looper)
     private var display: EGLDisplay? = null
@@ -89,6 +93,8 @@ private class PreviewWindow {
     private var width = 1
     private var height = 1
     private var videoRatio = 16f / 9f
+    private var centered = false
+    private var placement = 0f to 1f
     @Volatile private var closed = false
     @Volatile var rendered = false
         private set
@@ -112,12 +118,14 @@ private class PreviewWindow {
                     if (!closed) try {
                         frame.updateTexImage()
                         frame.getTransformMatrix(matrix)
-                        val (start, span) = previewPlacement(width.toFloat() / height, videoRatio)
+                        if (centered != portrait()) reposition()
+                        val (start, span) = placement
                         program!!.apply {
                             use()
                             setFloatsUniform("uTransform", matrix)
                             setFloatUniform("uStart", start)
                             setFloatUniform("uSpan", span)
+                            setFloatUniform("uPortrait", if (centered) 1f else 0f)
                             bindAttributesAndUniforms()
                         }
                         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -137,14 +145,20 @@ private class PreviewWindow {
     }
 
     fun aspect(value: Float) {
-        if (!closed) handler.post { videoRatio = value }
+        if (!closed) handler.post { videoRatio = value; reposition() }
+    }
+
+    private fun reposition() {
+        centered = portrait()
+        placement = previewPlacement(width.toFloat() / height, videoRatio, centered)
     }
 
     private fun size(output: SurfaceTexture, w: Int, h: Int) {
         // Only the composited preview is bounded. Full-screen decoding and
         // high-resolution still selection are independent of this buffer.
-        width = min(w, 1280).coerceAtLeast(1)
+        width = min(w, maxWidth).coerceAtLeast(1)
         height = (width.toFloat() * h / w.coerceAtLeast(1)).roundToInt().coerceAtLeast(1)
+        reposition()
         output.setDefaultBufferSize(width, height)
     }
 
@@ -196,6 +210,7 @@ private const val FRAGMENT = """
     uniform mat4 uTransform;
     uniform float uStart;
     uniform float uSpan;
+    uniform float uPortrait;
     varying vec2 vPosition;
     void main() {
         vec2 p = vPosition;
@@ -204,12 +219,18 @@ private const val FRAGMENT = """
         float sides = min(uv.x, 1.0 - uv.x);
         float rim = min(min(sides * 1.65, p.y * 0.66), (1.0 - p.y) * 1.7);
         float blend = smoothstep(-0.15, 0.095, sides) * smoothstep(0.0, 0.36, p.y);
+        if (uPortrait > 0.5) {
+            // The phone title is below the video. Keep both halves bright and
+            // feather into the page above the frame as well as below it.
+            blend = smoothstep(-0.045, 0.055, sides) * smoothstep(0.0, 0.23, p.y)
+                * smoothstep(0.0, 0.13, 1.0 - p.y);
+        }
         if (blend <= 0.0001) {
             gl_FragColor = vec4(base, 1.0);
             return;
         }
         float softness = 1.0 - smoothstep(0.0, 0.18, rim);
-        softness = max(softness, 1.0 - smoothstep(0.27, 0.57, p.x));
+        if (uPortrait < 0.5) softness = max(softness, 1.0 - smoothstep(0.27, 0.57, p.x));
         vec2 pos = (uTransform * vec4(clamp(uv, 0.0, 1.0), 0.0, 1.0)).xy;
         vec3 rgb = texture2D(uVideo, pos).rgb;
         if (softness > 0.015) {
@@ -226,6 +247,7 @@ private const val FRAGMENT = """
         float light = 0.11 + 0.17 * smoothstep(0.18, 0.51, p.x)
             + 0.72 * smoothstep(0.51, 0.735, p.x);
         light *= 1.0 - 0.32 * smoothstep(0.78, 1.0, p.y);
+        if (uPortrait > 0.5) light = 1.0;
         gl_FragColor = vec4(mix(base, rgb, blend * light), 1.0);
     }
 """

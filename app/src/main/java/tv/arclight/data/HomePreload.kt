@@ -14,12 +14,28 @@ internal data class HomePlan(
     val backgrounds: List<HomeItem>,
     val near: Set<String>,
     val visibleOnly: Boolean = false,
-)
+) {
+    fun withVisible(visible: Collection<HomeItem>): HomePlan {
+        if (visible.isEmpty()) return this
+        val merged = (visible + cards).distinctBy { it.key }
+        return copy(cards = merged, near = merged.mapTo(mutableSetOf()) { it.key })
+    }
+}
 
 /** Keep the entire small catalog ready, but fetch high resolution files only a
  * few moves ahead. A changed rank reorders outstanding work without restarting it. */
-internal fun homePlan(rows: List<List<HomeItem>>, row: Int, index: Int, opening: Boolean = false): HomePlan {
+internal fun homePlan(
+    rows: List<List<HomeItem>>, row: Int, index: Int, opening: Boolean = false, limited: Boolean = false,
+): HomePlan {
     val current = rows.getOrNull(row).orEmpty()
+    if (limited) {
+        // Resolve only nearby covers. Visible AsyncImages already request their own pixels,
+        // and the selected backdrop has an independent foreground request.
+        val cards = (index..index + 7).mapNotNull(current::getOrNull) +
+            (index - 1 downTo index - 3).mapNotNull(current::getOrNull)
+        return HomePlan(cards.distinctBy { it.key }, emptyList(), cards.mapTo(mutableSetOf()) { it.key },
+            visibleOnly = true)
+    }
     if (opening) {
         // At 960 dp, seven cards and the leading edge of the eighth are visible.
         // Use the same queue after landing so completed lookups aren't repeated.

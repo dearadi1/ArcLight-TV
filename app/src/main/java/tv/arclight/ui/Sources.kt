@@ -4,6 +4,8 @@ import android.content.ActivityNotFoundException
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,6 +79,16 @@ fun EntryField(
             keyboard?.show()
         }
     }
+    val touches = remember { MutableInteractionSource() }
+    LaunchedEffect(touches) {
+        touches.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Release) {
+                editing = true
+                withFrameNanos { }
+                keyboard?.show()
+            }
+        }
+    }
     BasicTextField(value, { change(it.take(max)) },
         modifier.height(47.dp).onFocusChanged {
             focused = it.isFocused
@@ -109,6 +121,7 @@ fun EntryField(
                     }
                 } else false
             }.then(face),
+        interactionSource = touches,
         readOnly = !editing,
         textStyle = TextStyle(color = field, fontSize = 17.sp), singleLine = true,
         cursorBrush = SolidColor(field),
@@ -133,6 +146,7 @@ fun EntryField(
 
 @Composable
 fun Sources(vm: Theater, settings: Settings) {
+    val layout = LocalLayout.current
     val preview = vm.preview
     var mode by remember { mutableStateOf("") }
     var staged by remember { mutableStateOf(BuildConfig.DEBUG && vm.staged.isFile) }
@@ -164,26 +178,26 @@ fun Sources(vm: Theater, settings: Settings) {
         sites.requestScrollToItem(0)
         options.scrollTo(0)
     }
-    Row(Modifier.fillMaxSize().padding(bottom = 29.dp), horizontalArrangement = Arrangement.spacedBy(25.dp)) {
-        Column(Modifier.width(345.dp).verticalScroll(options).padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val controls: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Label("片源与设置", 25, bold = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Action("从文件导入", Mark.FOLDER, Modifier.upToTabs().focusAt(first, !staged), primary = true, small = true) {
+                Action("从文件导入", Mark.FOLDER, Modifier.upToTabs().focusAt(first, !staged), primary = true, small = true, keepLabel = layout.compact) {
                     try { picker.launch(arrayOf("*/*")) }
                     catch (_: ActivityNotFoundException) { vm.notify("系统没有文件选择器，请从地址导入") }
                 }
-                Action("从地址导入", Mark.LINK, Modifier.upToTabs(), small = true) { mode = "link" }
+                Action("从地址导入", Mark.LINK, Modifier.upToTabs(), small = true, keepLabel = layout.compact) { mode = "link" }
             }
             if (staged) {
-                Action("预览本机传入的文件", Mark.FOLDER, Modifier.fillMaxWidth().focusRequester(first), small = true) {
+                Action("预览本机传入的文件", Mark.FOLDER, Modifier.fillMaxWidth().focusRequester(first), small = true, keepLabel = layout.compact) {
                     vm.previewFile()
                     staged = false
                 }
             }
             if (settings.canUndo || settings.sites.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (settings.canUndo) Action("撤销导入", Mark.BACK, small = true) { mode = "undo" }
-                    if (settings.sites.isNotEmpty()) Action("清空片源", Mark.TRASH, small = true, caution = true) { mode = "clear" }
+                    if (settings.canUndo) Action("撤销导入", Mark.BACK, small = true, keepLabel = layout.compact) { mode = "undo" }
+                    if (settings.sites.isNotEmpty()) Action("清空片源", Mark.TRASH, small = true, caution = true, keepLabel = layout.compact) { mode = "clear" }
                 }
             }
             Spacer(Modifier.height(1.dp))
@@ -194,40 +208,57 @@ fun Sources(vm: Theater, settings: Settings) {
             SettingRow("减少动态效果", settings.reducedMotion) { vm.reduceMotion(!settings.reducedMotion) }
             WallpaperSetting(settings.wallpaper) { mode = "wallpaper" }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Action("声画测试", Mark.SCREEN, small = true) { vm.sample() }
-                Action("关于弧光", Mark.INFO, small = true) { mode = "about" }
+                Action("声画测试", Mark.SCREEN, small = true, keepLabel = layout.compact) { vm.sample() }
+                Action("关于弧光", Mark.INFO, small = true, keepLabel = layout.compact) { mode = "about" }
             }
         }
-        Column(Modifier.weight(1f).fillMaxHeight().glass(22.dp, Color(0x9A15171D), .6f).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("我的片源", 20, bold = true, modifier = Modifier.weight(1f))
-                if (settings.active.size < settings.sites.size) Label("启用 ${settings.active.size} / ${settings.sites.size}", 14, Secondary)
+    }
+    val heading: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label("我的片源", 20, bold = true, modifier = Modifier.weight(1f))
+            if (settings.active.size < settings.sites.size) Label("启用 ${settings.active.size} / ${settings.sites.size}", 14, Secondary)
+        }
+    }
+    val empty: @Composable () -> Unit = {
+        Box(if (layout.narrow) Modifier.fillMaxWidth().height(135.dp) else Modifier.fillMaxSize(), Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Symbol(Mark.FOLDER, Muted, 42.dp)
+                Label("还没有导入片源", 18, bold = true)
             }
-            if (settings.sites.isEmpty()) {
-                Box(Modifier.fillMaxSize(), Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Symbol(Mark.FOLDER, Muted, 42.dp)
-                        Label("还没有导入片源", 18, bold = true)
-                    }
-                }
-            } else {
-                LazyColumn(Modifier.weight(1f), state = sites, contentPadding = PaddingValues(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(settings.sites, key = { it.key }) { site ->
-                        Tile(Modifier.fillMaxWidth(), color = Color.White.copy(.045f), zoom = 1.014f, click = {
-                            if (!site.api.isHttps && !settings.allowHttp) mode = "plain" else vm.toggle(site)
-                        }) {
-                            SourceInfo(site, when {
-                                !site.api.isHttps && !settings.allowHttp -> "已拦截"
-                                !site.enabled -> "已停用"
-                                !site.searchable -> "不搜索"
-                                !site.changeable || !site.quickSearch -> "手动"
-                                else -> "已启用"
-                            })
-                        }
-                    }
-                }
+        }
+    }
+    fun androidx.compose.foundation.lazy.LazyListScope.sourceRows() {
+        items(settings.sites, key = { it.key }) { site ->
+            Tile(Modifier.fillMaxWidth(), color = Color.White.copy(.045f), zoom = 1.014f, click = {
+                if (!site.api.isHttps && !settings.allowHttp) mode = "plain" else vm.toggle(site)
+            }) {
+                SourceInfo(site, when {
+                    !site.api.isHttps && !settings.allowHttp -> "已拦截"
+                    !site.enabled -> "已停用"
+                    !site.searchable -> "不搜索"
+                    !site.changeable || !site.quickSearch -> "手动"
+                    else -> "已启用"
+                })
+            }
+        }
+    }
+    if (layout.narrow) {
+        LazyColumn(Modifier.fillMaxSize(), state = sites, contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { controls(Modifier.fillMaxWidth()) }
+            item { heading() }
+            if (settings.sites.isEmpty()) item { empty() } else sourceRows()
+        }
+    } else {
+        Row(Modifier.fillMaxSize().padding(bottom = if (layout.short) 10.dp else 29.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (layout.compact) 14.dp else 25.dp)) {
+            controls(Modifier.width(if (layout.compact) 300.dp else 345.dp).verticalScroll(options))
+            Column(Modifier.weight(1f).fillMaxHeight().glass(22.dp, Color(0x9A15171D), .6f)
+                .padding(if (layout.compact) 12.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                heading()
+                if (settings.sites.isEmpty()) empty()
+                else LazyColumn(Modifier.weight(1f), state = sites, contentPadding = PaddingValues(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) { sourceRows() }
             }
         }
     }
@@ -245,10 +276,13 @@ fun Sources(vm: Theater, settings: Settings) {
         "clear" -> Confirm("清空片源？", "这会移除当前片源及上次配置备份。已下载内容和观看记录会保留。", "清空片源", close) { vm.forgetSites() }
         "undo" -> Confirm("恢复上次导入前的配置？", "本次导入的片源将被替换。下载和观看记录会保留。", "撤销导入", close) { vm.undo() }
         "about" -> Sheet("弧光  ·  ${BuildConfig.VERSION_NAME}", close) {
-            Label("独立的电视点播播放器", 16, Accent)
-            Label("榜单和评分来自豆瓣电影。弧光会用选中的片名向猫眼查找高清图片。播放地址和进度不会随查图请求发送。", 15, Secondary, lines = 3)
-            Label("使用 AndroidX Media3、Compose for TV、Room、DataStore、OkHttp 和 Coil。仅播放或保存你有权使用的内容。配置、收藏和下载保存在这台设备。", 15, Secondary, lines = 5)
-            Action("开源许可", Mark.LIST, modifier = Modifier.focusRequester(rememberInitialFocus())) { mode = "license" }
+            Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Label("电视、投影、平板与手机点播播放器", 16, Accent, lines = 2)
+                Label("榜单和评分来自豆瓣电影。弧光会用选中的片名向猫眼查找高清图片。播放地址和进度不会随查图请求发送。", 15, Secondary, lines = 6)
+                Label("使用 AndroidX Media3、Compose for TV、Room、DataStore、OkHttp 和 Coil。仅播放或保存你有权使用的内容。配置、收藏和下载保存在这台设备。", 15, Secondary, lines = 8)
+            }
+            Action("开源许可", Mark.LIST, modifier = Modifier.focusRequester(rememberInitialFocus()), keepLabel = layout.compact) { mode = "license" }
         }
         "license" -> LicenseSheet(close)
     }
@@ -265,7 +299,7 @@ internal fun SettingRow(label: String, on: Boolean, description: String = "", to
         13.dp, Color(0xFF222329), Ink, outline = false, zoom = 1.025f, click = toggle) { focused ->
         Column(Modifier.fillMaxWidth().padding(15.dp, 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label(label, 15, if (focused) OnLight else Ink, true, modifier = Modifier.weight(1f))
+                Label(label, 15, if (focused) OnLight else Ink, true, lines = 2, modifier = Modifier.weight(1f).padding(end = 6.dp))
                 Box(Modifier.size(36.dp, 21.dp).background(color, Pill).padding(2.dp)) {
                     Box(Modifier.size(17.dp).graphicsLayer { translationX = offset.value * 15.dp.toPx() }
                         .background(Color.White, Pill))
@@ -294,9 +328,9 @@ private fun ImportLink(vm: Theater, close: () -> Unit) {
     }
     Sheet("从地址导入", close, 610.dp) {
         EntryField(link, "https://", { link = it; error = "" }, Modifier.fillMaxWidth().focusRequester(rememberInitialFocus()), true, fetch)
-        Label(error.ifBlank { "仅从可信地址读取 JSON。明文传输可能泄露配置。" }, 14, if (error.isBlank()) Secondary else Warn)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Action("读取并预览", Mark.ARROW, primary = true, onClick = fetch)
+        Label(error.ifBlank { "仅从可信地址读取 JSON。明文传输可能泄露配置。" }, 14, if (error.isBlank()) Secondary else Warn, lines = 2)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Action("读取并预览", Mark.ARROW, primary = true, keepLabel = LocalLayout.current.compact, onClick = fetch)
             Action(if (plain) "已允许本次 HTTP" else "允许本次 HTTP", chosen = plain) { plain = !plain }
         }
     }
@@ -331,7 +365,7 @@ private fun PreviewSheet(vm: Theater, preview: Preview) {
         }
         val first = rememberInitialFocus()
         val secure = preview.sites.size - preview.plainCount
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (secure > 0) Action(if (preview.plainCount > 0) "仅导入 HTTPS（$secure）" else "确认导入（$secure）",
                 modifier = Modifier.focusRequester(first), primary = true) { vm.applyPreview(false) }
             if (preview.plainCount > 0) Action("导入全部（${preview.sites.size}）", caution = true) { vm.applyPreview(true) }

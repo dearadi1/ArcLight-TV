@@ -6,7 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -20,7 +23,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
@@ -33,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,8 +54,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
+        val transparent = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = transparent, navigationBarStyle = transparent)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
         val downloads = intent.getBooleanExtra("downloads", false)
         if (downloads) theater.open(Page.SAVED)
         launch.active = savedInstanceState == null && !downloads && if (Build.VERSION.SDK_INT >= 26)
@@ -57,6 +67,14 @@ class MainActivity : ComponentActivity() {
                 contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         setContent { MaterialTheme { TheaterScreen(theater, launch, onExit = ::finish) } }
     }
+
+    // Before Compose has a focused child, unhandled keys reach the activity.
+    // A directional key can arrive here as just an UP when leaving touch mode.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent) =
+        launch.intercept(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent) =
+        launch.intercept(event) || super.onKeyUp(keyCode, event)
 
     override fun onPause() {
         launch.active = false
@@ -121,7 +139,12 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
     if (vm.page == Page.HOME) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshCharts() }
     val reveal = intro != null && !intro.prepareHome
     if (config != null && intro == null && launch.active) SideEffect { launch.active = false }
+    val layout = windowLayout()
+    val richMotion = phoneMotion(motion && !vm.app.profile.limited && vm.page != Page.PLAYER)
+    val wallpaperCovered = remember { mutableStateOf(false) }
     CompositionLocalProvider(LocalDownload provides startDownload, LocalMotion provides motion,
+        LocalWallpaperCovered provides wallpaperCovered,
+        LocalLayout provides layout, LocalRichMotion provides richMotion,
         LocalTravel provides travel, LocalTabs provides tabs, LocalCardMenu provides cards,
         LocalTop provides vm.page.takeUnless { it == Page.DETAIL || it == Page.PLAYER }?.let(tabs::tab),
         LocalDeviceWallpaper provides remember(config?.wallpaperFile) {
@@ -133,7 +156,10 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
             config != null && !confirmExit -> Modifier.tabShortcut(vm.page)
             else -> Modifier
         }
-        Box(Modifier.fillMaxSize().onPreviewKeyEvent {
+        // Let the platform choose an allowed refresh rate for changing UI frames.
+        // A video surface keeps its independent media frame-rate policy.
+        val frameRate = if (richMotion) Modifier.preferredFrameRate(FrameRateCategory.High) else Modifier
+        Box(Modifier.fillMaxSize().then(frameRate).onPreviewKeyEvent {
             launch.intercept(it.nativeKeyEvent) || cards.intercept(it.nativeKeyEvent)
         }
             .trackTravel(travel).then(shortcut).background(Night)) {
@@ -149,7 +175,9 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
             val softened = if (confirmExit && !vm.app.profile.limited) Modifier.blur(7.dp) else Modifier
             Box(Modifier.matchParentSize().then(pageLayer).then(softened)) {
                 if (!reveal && vm.page != Page.PLAYER && settings != null) {
-                    WallpaperSurface(settings.wallpaper, Modifier.matchParentSize())
+                    WallpaperSurface(settings.wallpaper, Modifier.matchParentSize().drawWithContent {
+                        if (!wallpaperCovered.value) drawContent()
+                    })
                 }
                 when {
                     reveal -> Spacer(Modifier.matchParentSize().focusRequester(rememberInitialFocus()).focusable())
@@ -158,7 +186,14 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                     else -> {
                         AnimatedContent(vm.page, Modifier.fillMaxSize(), transitionSpec = {
                             if (!motion) EnterTransition.None.togetherWith(ExitTransition.None)
-                            else if (targetState == Page.DETAIL || initialState == Page.DETAIL) {
+                            else if (richMotion && layout.portrait) {
+                                val detail = targetState == Page.DETAIL || initialState == Page.DETAIL
+                                val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                val slide = if (detail) slideInVertically(tween(375, easing = LinearOutSlowInEasing)) { direction * it / 9 }
+                                    else slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { direction * it / 6 }
+                                (fadeIn(tween(215, 35)) + slide + scaleIn(tween(350), initialScale = .965f))
+                                    .togetherWith(fadeOut(tween(155)) + scaleOut(tween(210), targetScale = 1.035f))
+                            } else if (targetState == Page.DETAIL || initialState == Page.DETAIL) {
                                 val enter = targetState == Page.DETAIL
                                 (fadeIn(tween(230)) + scaleIn(tween(340, easing = LinearOutSlowInEasing),
                                     initialScale = if (enter) 1.045f else .96f))
@@ -178,7 +213,9 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                                         Page.HOME -> Home(vm, settings, library, downloads, opening = intro != null)
                                         Page.DETAIL -> vm.detail?.let { Details(vm, it, library, downloads) }
                                         else -> BrowseSurface {
-                                            Box(Modifier.fillMaxSize().padding(top = 89.dp, start = Edge, end = Edge)) {
+                                            Box(Modifier.fillMaxSize().safeDrawingPadding()
+                                                .padding(top = layout.header + 6.dp, start = Edge, end = Edge,
+                                                    bottom = layout.bottomBar)) {
                                                 when (section) {
                                                     Page.SEARCH -> Search(vm, settings)
                                                     Page.SITES -> Sources(vm, settings)
@@ -207,7 +244,9 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                     vm.queueText.isNotEmpty() && vm.page != Page.SAVED -> vm.queueText
                     else -> ""
                 }
-                AnimatedContent(message, Modifier.align(Alignment.BottomCenter).padding(bottom = 23.dp),
+                AnimatedContent(message, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
+                    .padding(start = Edge, end = Edge, bottom = if (vm.page == Page.PLAYER || vm.page == Page.DETAIL)
+                        20.dp else layout.bottomBar + 20.dp),
                     transitionSpec = {
                         if (motion) (fadeIn(tween(165)) + slideInVertically(tween(245)) { it / 2 })
                             .togetherWith(fadeOut(tween(110))) else EnterTransition.None.togetherWith(ExitTransition.None)

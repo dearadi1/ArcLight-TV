@@ -48,7 +48,15 @@ internal class LaunchIntro {
             if (event.repeatCount > 0) return true
             skipping = KeyEvent.KEYCODE_UNKNOWN
         }
-        if (!active || event.action != KeyEvent.ACTION_DOWN) return false
+        if (!active) return false
+        // When leaving touch mode Android can consume a directional DOWN for
+        // focus acquisition and deliver only its UP to the activity.
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled &&
+            key in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) {
+            active = false
+            return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
         when (key) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,

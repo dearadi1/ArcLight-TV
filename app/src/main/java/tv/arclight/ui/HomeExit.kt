@@ -6,7 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,7 +17,6 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -86,10 +87,12 @@ internal fun HomeExitDialog(
         }
     }
 
+    // A new dialog has its own window. Honour the input that opened it.
+    val focusCancel = directionalInput()
     Dialog(onDismissRequest = cancel, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
-        RemoteInput()
+        RemoteInput(force = focusCancel)
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(window) {
             // The scrim, panel and backdrop share one entrance, independent of the TV theme.
@@ -97,7 +100,7 @@ internal fun HomeExitDialog(
             window?.setWindowAnimations(0)
             onDispose { }
         }
-        val first = rememberInitialFocus()
+        val first = if (focusCancel) rememberInitialFocus() else null
         val shape = RoundedCornerShape(30.dp)
         Box(Modifier.fillMaxSize().onPreviewKeyEvent { choice != null }, contentAlignment = Alignment.Center) {
             Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { cancel() } }
@@ -106,7 +109,8 @@ internal fun HomeExitDialog(
                         radius = size.maxDimension * .62f)
                     onDrawBehind { drawRect(tint, alpha = reveal.value) }
                 })
-            Column(Modifier.padding(20.dp).widthIn(max = 374.dp).fillMaxWidth()
+            val compact = LocalLayout.current.short
+            Column(Modifier.safeDrawingPadding().padding(if (compact) 8.dp else 20.dp).widthIn(max = 374.dp).fillMaxWidth()
                 .graphicsLayer {
                     val t = reveal.value
                     alpha = t
@@ -121,19 +125,25 @@ internal fun HomeExitDialog(
                     onDrawBehind { drawRect(glow) }
                 }.border(.8.dp, Brush.verticalGradient(listOf(Color(0x72EEF7FF), Color(0x21D7EAFF))), shape)
                 .semantics { paneTitle = "退出弧光" }
-                .padding(horizontal = 23.dp, vertical = 23.dp),
+                .padding(horizontal = if (LocalLayout.current.narrow) 14.dp else 23.dp,
+                    vertical = if (compact) 12.dp else 23.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                ExitMark()
-                Spacer(Modifier.height(9.dp))
+                if (!compact) {
+                    ExitMark()
+                    Spacer(Modifier.height(9.dp))
+                }
                 Label("确定退出弧光？", 25, bold = true, modifier = Modifier.padding(start = 8.dp))
                 if (cleanup != null || status != null) {
                     Spacer(Modifier.height(9.dp))
-                    if (cleanup != null) ExitNote(cleanup, Warn)
-                    if (status != null) ExitNote(status, Secondary)
+                    Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (cleanup != null) ExitNote(cleanup, Warn)
+                        if (status != null) ExitNote(status, Secondary)
+                    }
                 }
-                Spacer(Modifier.height(23.dp))
+                Spacer(Modifier.height(if (compact) 13.dp else 23.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ExitButton("取消", Mark.BACK, Modifier.weight(1f).focusRequester(first), click = cancel)
+                    ExitButton("取消", Mark.BACK, Modifier.weight(1f).focusAt(first), click = cancel)
                     val leave = if (cleanup == null) "退出" else "退出并删除"
                     ExitButton(if (waiting) "正在退出" else leave, if (cleanup == null) Mark.EXIT else Mark.TRASH,
                         Modifier.weight(1f), cleanup != null) {
