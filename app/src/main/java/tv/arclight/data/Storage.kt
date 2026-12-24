@@ -123,8 +123,9 @@ data class Bookmark(
     fun film() = Film(siteKey, siteName, vodId, title, year, category, poster = poster,
         doubanId = if (siteKey.isEmpty()) vodId else "")
     fun isFinished() = duration > 0 && position > 0 && position >= duration - 3_000
+    fun canResume() = position > 0 && !isFinished()
     fun positionFor(choice: Choice): Long =
-        if (choice.film.key == key && choice.episode.label == label && !isFinished()) position else 0L
+        if (choice.film.key == key && choice.episode.label == label && canResume()) position else 0L
 
     fun restore(detail: Film): Choice {
         val index = detail.lines.indexOfFirst { it.name == line && it.episodes.any { episode -> episode.label == label } }
@@ -147,6 +148,12 @@ internal fun Subject.asFavorite() = Film("", "豆瓣", id, title, year,
 internal fun Bookmark.chartSubject(): Subject? =
     if (siteKey.isEmpty() && validSubjectId(vodId)) Subject(vodId, title, "", category == "电视剧", year)
     else null
+
+// A chart favorite and its provider's playback record have distinct keys.
+// Library.all() puts the most recently watched provider first.
+internal fun Subject.historyIn(marks: List<Bookmark>): Bookmark? = marks.firstOrNull {
+    it.updated > 0 && it.siteKey.isNotEmpty() && it.year == year && identity(it.film()) == Identity.EXACT
+}
 
 internal fun List<Bookmark>.favoriteFor(film: Film, subject: Subject? = null): Bookmark? {
     firstOrNull { it.favorite && it.key == film.key }?.let { return it }
