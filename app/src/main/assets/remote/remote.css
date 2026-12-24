@@ -75,7 +75,7 @@ input[type=range]::-webkit-slider-thumb{appearance:none;width:13px;height:13px;b
 .ar-item{display:flex;align-items:center;gap:5px;padding:9px 0;min-width:0}
 .ar-item+.ar-item{border-top:1px solid var(--ar-line)}
 .ar-info{flex:1;display:flex;min-width:0;align-items:center;gap:10px;justify-content:flex-start;text-align:left}
-.ar-pic{display:block;width:68px;aspect-ratio:1.24;background-size:cover;background-position:70% 50%;border-radius:10px;flex:none}
+.ar-pic{display:block;width:54px;aspect-ratio:3/4;border-radius:9px;flex:none}
 .ar-name{display:block;font-size:15px;font-weight:570;line-height:1.4}
 .ar-meta{display:block;color:var(--ar-sub);font-weight:400;font-size:12px;line-height:1.5;margin-top:3px}
 .ar-pill,.ar-primary,.ar-alt{font-size:13px;min-height:40px;background:var(--ar-soft);border-radius:24px;color:var(--ar-sky);font-weight:600;padding:0 12px}
@@ -184,7 +184,17 @@ input[type=range]{height:34px;touch-action:pan-y}
 .ar-list .ar-flex{display:block}
 .ar-list .ar-meta{font-size:13px}
 .ar-list .ar-light{max-width:42%;text-align:right}
+.ar-list .preference{gap:10px}
+.preference .ar-name,.preference .ar-meta{display:block;white-space:normal}
+.preference .ar-meta{font-size:12px;line-height:1.45}
+.setting-state{display:flex;align-items:center;gap:8px;flex:none;color:var(--ar-sub);font-size:13px;font-weight:600}
+.setting-state.on{color:var(--ar-sky)}
+.toggle{display:block;width:42px;height:24px;padding:3px;border-radius:15px;background:#45546a}
+.toggle::after{content:"";display:block;border-radius:50%;height:18px;width:18px;background:#eef4fc}
+.on .toggle{background:var(--ar-sky)}
+.on .toggle::after{background:var(--ar-sky-ink);transform:translateX(18px)}
 .ar-desc{margin-top:8px}
+.remote-address{margin-top:9px;padding:11px 12px;border-radius:10px;background:var(--ar-face);color:var(--ar-sky);font-size:14px;user-select:all;-webkit-user-select:all}
 .ar-preview{height:auto;aspect-ratio:16/9;object-fit:contain;background:var(--ar-face);margin:0}
 .ar-walls .custom{align-items:center;justify-content:center;background:var(--ar-hover);color:var(--ar-sky);text-shadow:none}
 .ar-seg{margin:6px 0}
@@ -207,7 +217,9 @@ input[type=range]{height:34px;touch-action:pan-y}
     .ar-sheet .ar-foot button{padding-inline:7px;gap:4px}
     .ar-sheet .ar-foot .heart{flex-basis:42px}
     .ar-deck{gap:3px}
-    .ar-pic{width:49px;aspect-ratio:.95}
+    .ar-pic{width:48px}
+    .ar-list .preference{gap:7px}
+    .setting-state{gap:5px;font-size:12px}
     .ar-name{font-size:14px}
     .ar-top{padding-inline:10px;gap:5px}
     .ar-top .queue{padding:0 8px}

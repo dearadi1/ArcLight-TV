@@ -19,6 +19,9 @@ import java.io.ByteArrayOutputStream
 private val url = Regex("(?i)(?:[a-z][a-z0-9+.-]*://|www[.])\\S+")
 internal fun String.display() = url.replace(take(400), "…")
 
+internal fun Film.coverCandidates(allowHttp: Boolean) = listOf(poster, backdrop)
+    .mapNotNull { webUrl(it) }.filter { it.isHttps || allowHttp }.distinct()
+
 internal data class Pick(val film: Film, val subject: Subject? = null, val mark: Bookmark? = null)
 internal data class Selection(val choice: Choice, val position: Long, val local: Boolean) {
     suspend fun viewing(vm: Theater): Viewing {
@@ -99,16 +102,18 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
     suspend fun cover(id: String): ByteArray? {
         val row = item(id)
         val film = row.subject?.let { vm.loadArtwork(it) } ?: row.film
-        val address = webUrl(film.backdrop.ifBlank { film.poster }) ?: return null
-        if (!address.isHttps && !vm.settings.allowHttp) return null
-        val request = ImageRequest.Builder(app).data(address.toString()).allowHardware(false).size(480, 270).build()
-        val result = SingletonImageLoader.get(app).execute(request) as? SuccessResult ?: return null
-        val bitmap = (result.image as? BitmapImage)?.bitmap ?: return null
-        return withContext(Dispatchers.Default) {
-            ByteArrayOutputStream().use { out ->
-                if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)) out.toByteArray() else null
+        for (address in film.coverCandidates(vm.settings.allowHttp)) {
+            val request = ImageRequest.Builder(app).data(address.toString()).allowHardware(false).size(480, 360).build()
+            val result = SingletonImageLoader.get(app).execute(request) as? SuccessResult ?: continue
+            val bitmap = (result.image as? BitmapImage)?.bitmap ?: continue
+            val bytes = withContext(Dispatchers.Default) {
+                ByteArrayOutputStream().use { out ->
+                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)) out.toByteArray() else null
+                }
             }
+            if (bytes != null) return bytes
         }
+        return null
     }
 
     fun search(message: JSONObject) {

@@ -28,7 +28,7 @@ fun EmptyPage(
     Box(Modifier.fillMaxSize().padding(bottom = if (short) 6.dp else 32.dp), Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 10.dp)) {
-            Box(Modifier.size(if (short) 42.dp else 72.dp).glass(36.dp, Color(0x9C282931)), Alignment.Center) {
+            Box(Modifier.size(if (short) 42.dp else 72.dp).glass(36.dp), Alignment.Center) {
                 Symbol(mark, Ink, if (short) 22.dp else 32.dp)
             }
             Label(title, 21, bold = true)

@@ -5,6 +5,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowLayoutTest {
+    @Test fun pauseCardFitsAboveSingleAndSplitControlsWithoutTakingTheTitleSpaceOnPhones() {
+        for ((width, height) in listOf(480 to 320, 720 to 320, 640 to 480, 960 to 540, 1280 to 720)) {
+            val layout = WindowLayout(width.dp, height.dp)
+            assertTrue(layout.codeBesideTitle)
+            assertTrue(layout.pauseCodeInset + layout.pauseCodeSize + 46.dp <= layout.height)
+            assertTrue(layout.contentWidth - layout.pauseCodeSize - 28.dp >= 240.dp)
+        }
+        for ((width, height) in listOf(320 to 480, 360 to 800, 412 to 915)) {
+            val layout = WindowLayout(width.dp, height.dp)
+            assertFalse(layout.codeBesideTitle)
+            assertTrue(layout.pauseCodeSize >= 96.dp)
+            assertTrue(layout.pauseCodeSize + 16.dp <= layout.width * .35f)
+            assertTrue(layout.pauseCodeInset + 64.dp + layout.pauseCodeSize + 46.dp <= layout.height)
+        }
+    }
+
+    @Test fun narrowWindowsKeepPairingInTheSettingsHeader() {
+        assertTrue(WindowLayout(320.dp, 720.dp).headerQr)
+        assertTrue(WindowLayout(960.dp, 540.dp).headerQr)
+        assertFalse(WindowLayout(560.dp, 320.dp).headerQr)
+        assertFalse(WindowLayout(260.dp, 640.dp).headerQr)
+    }
+
     @Test fun reducedMotionOnlyRepositionsWhenTheFocusedCardLeavesTheUsableWidth() {
         assertNull(shelfStart(0, false, 6, 7))
         assertEquals(1, shelfStart(0, false, 7, 7))

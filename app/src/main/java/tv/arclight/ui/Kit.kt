@@ -57,7 +57,9 @@ val Night = Color(0xFF08090C)
 val Panel = Color(0xFF191A20)
 val Raised = Color(0xFF303137)
 internal val GlassCardFill = Color(0x9C12151F)
-internal val GlassCardFocus = Color(0xFF303541)
+internal val GlassCardFocus = Color(0xD6303541)
+// Dialogs sit on top of readable text, so the outer layer needs a denser tint than a card.
+private val GlassSheetFill = GlassCardFill.copy(alpha = .95f)
 val Ink = Color(0xFFFAFAFC)
 val Secondary = Color(0xFFCCCDD3)
 val Muted = Color(0xFFA1A3AC)
@@ -156,7 +158,7 @@ fun Modifier.focusAt(target: FocusRequester?, active: Boolean = true): Modifier 
     if (active && target != null) focusRequester(target) else this
 
 /** The rim follows the incident light. No full screen background sampling on the TV GPU. */
-fun Modifier.glass(radius: Dp = 30.dp, fill: Color = Color(0x9E222329), shine: Float = 1f): Modifier {
+fun Modifier.glass(radius: Dp = 30.dp, fill: Color = GlassCardFill, shine: Float = .8f): Modifier {
     val shape = RoundedCornerShape(radius)
     return clip(shape).background(fill)
         .background(Brush.linearGradient(listOf(Color.White.copy(.115f * shine),
@@ -201,7 +203,7 @@ internal fun Tile(
             .clip(shape).background(color).then(gesture)) { content(false) }
         return
     }
-    val surface = if (reflective && !focused) Modifier.glass(radius, color, .8f)
+    val surface = if (reflective && !focused) Modifier.glass(radius, color)
         else Modifier.clip(shape).background(if (focused) focusColor else color)
     val frame = Modifier.onFocusChanged { focused = it.isFocused }
         .then(if (focused && outline) Modifier.border(2.2.dp, Ink, shape) else Modifier)
@@ -269,7 +271,7 @@ internal fun Tile(
     ) { content(focused) }
 }
 
-enum class Mark { HOME, SEARCH, HEART, SAVE, SITES, PLAY, PAUSE, PLUS, CHECK, MOVIE, TRASH, BACK, REFRESH, FOLDER, AUDIO, LIST, SWAP, NEXT, REWIND, FORWARD, CLOSE, LAYERS, CHEVRON, TUNE, MORE, ARROW, INFO, LIBRARY, CLOCK, LINK, ALL, GLOBE, SCREEN, EXIT, ADJUST, QR }
+enum class Mark { HOME, SEARCH, HEART, SAVE, SITES, PLAY, PAUSE, PLUS, CHECK, MOVIE, TRASH, BACK, REFRESH, FOLDER, AUDIO, LIST, SWAP, NEXT, REWIND, FORWARD, CLOSE, LAYERS, CHEVRON, TUNE, MORE, ARROW, INFO, LIBRARY, CLOCK, LINK, ALL, GLOBE, SCREEN, EXIT, ADJUST, QR, EXPORT, SHARE }
 
 @Composable
 fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
@@ -299,6 +301,15 @@ fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
                 Mark.SAVE -> {
                     line(12, 3, 12, 15); line(7, 10, 12, 15); line(12, 15, 17, 10)
                     line(3, 16, 3, 20); line(3, 20, 21, 20); line(21, 20, 21, 16)
+                }
+                Mark.EXPORT -> {
+                    line(12, 15, 12, 3); line(7, 8, 12, 3); line(12, 3, 17, 8)
+                    line(3, 14, 3, 20); line(3, 20, 21, 20); line(21, 20, 21, 14)
+                }
+                Mark.SHARE -> {
+                    line(8, 11, 16, 6); line(8, 13, 16, 18)
+                    for (center in listOf(Offset(5f, 12f), Offset(18f, 5f), Offset(18f, 19f)))
+                        drawCircle(color, 2.7f, center, style = stroke)
                 }
                 Mark.SITES -> {
                     line(3, 6, 21, 6); line(3, 12, 21, 12); line(3, 18, 21, 18)
@@ -386,9 +397,9 @@ fun Action(
     val compact = LocalLayout.current.compact
     val height = if (small) (if (compact) 40.dp else 36.dp) else 45.dp
     val bg = when {
-        chosen -> Color(0xA9456387)
-        primary -> Color(0xA5434653)
-        else -> Color(0xA12B2C34)
+        chosen -> Color(0x9C456387)
+        primary -> Color(0x9C394A60)
+        else -> GlassCardFill
     }
     val motion = LocalMotion.current
     val icon = mark != null && !keepLabel
@@ -460,7 +471,7 @@ fun Sheet(title: String, close: () -> Unit, width: Dp = 540.dp, content: @Compos
             scaleY = scaleX
             translationY = (1f - t) * 24.dp.toPx()
             alpha = (.2f + t * .8f).coerceAtMost(1f)
-        }.glass(25.dp, Color(0xFA18191F)).padding(if (layout.compact) 14.dp else 26.dp),
+        }.glass(25.dp, GlassSheetFill).padding(if (layout.compact) 14.dp else 26.dp),
             verticalArrangement = Arrangement.spacedBy(if (layout.short) 8.dp else 15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label(title, 23, bold = true, modifier = Modifier.weight(1f))

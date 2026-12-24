@@ -1,6 +1,12 @@
 package tv.arclight.ui
 
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.webkit.WebView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -12,6 +18,8 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.*
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -35,23 +43,63 @@ class RemoteInstrumentedTest {
     private val http = OkHttpClient.Builder().readTimeout(12, TimeUnit.SECONDS).build()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun scan(link: String): String {
-        val qr = pairingImage(link)
+    private fun scan(link: String): String = decodeCode(pairingImage(link))
+
+    private fun decodeCode(qr: Bitmap): String {
         val pixels = IntArray(qr.width * qr.height)
         qr.getPixels(pixels, 0, qr.width, 0, 0, qr.width, qr.height)
         val image = RGBLuminanceSource(qr.width, qr.height, pixels)
         return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(image))).text
     }
 
-    private inner class Phone(val address: String, ticket: String, session: String = "") : WebSocketListener(), java.io.Closeable {
+    private fun boundsOf(description: String): Rect? {
+        fun find(node: AccessibilityNodeInfo): Rect? {
+            if (node.contentDescription?.toString() == description) return Rect().also(node::getBoundsInScreen)
+            for (i in 0 until node.childCount) node.getChild(i)?.let { find(it) }?.let { return it }
+            return null
+        }
+        return instrumentation.uiAutomation.activeRoot()?.let(::find)
+    }
+
+    private fun visibleCode(expectedCode: String, description: String = "手机遥控连接码"): Boolean {
+        val bounds = boundsOf(description) ?: return false
+        val screen = instrumentation.uiAutomation.takeScreenshot() ?: return false
+        try {
+            if (bounds.isEmpty || !Rect(0, 0, screen.width, screen.height).contains(bounds)) return false
+            val qr = Bitmap.createBitmap(screen, bounds.left, bounds.top, bounds.width(), bounds.height())
+            return try { decodeCode(qr) == expectedCode } catch (_: com.google.zxing.ReaderException) { false }
+            finally { qr.recycle() }
+        } finally { screen.recycle() }
+    }
+
+    private inner class Phone(val address: String, ticket: String, session: String = "", val proof: String = secret()) :
+        WebSocketListener(), java.io.Closeable {
         private val frames = LinkedBlockingQueue<JSONObject>()
+        private var credential = ""
         private var serial = 0
         private val ws = http.newWebSocket(Request.Builder().url(address + "/live")
             .header("Origin", address).build(), this)
 
-        init { send(json("ticket" to ticket, "session" to session, "proof" to secret(), "platform" to "Android")) }
+        init { send(json("ticket" to ticket, "session" to session, "proof" to proof, "platform" to "Android")) }
         private fun send(msg: JSONObject) { check(ws.send(msg.toString())) }
-        override fun onMessage(webSocket: WebSocket, text: String) { frames.offer(JSONObject(text)) }
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val message = JSONObject(text)
+            if (message.has("session")) credential = message.getString("session")
+            frames.offer(message)
+        }
+        fun cover(key: String, expected: Int) {
+            val request = Request.Builder().url(address + "/cover")
+                .header("Origin", address).header("X-Session", credential).header("X-Item", key)
+                .post(ByteArray(0).toRequestBody()).build()
+            http.newCall(request).execute().use {
+                assertEquals(expected, it.code)
+                if (expected == 200) {
+                    assertEquals("image/jpeg", it.header("Content-Type"))
+                    assertEquals("no-store", it.header("Cache-Control"))
+                    assertTrue(it.body.bytes().size > 100)
+                }
+            }
+        }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             frames.offer(json("failed" to t.javaClass.simpleName))
         }
@@ -98,6 +146,7 @@ class RemoteInstrumentedTest {
 
         fun use(test: Endpoint.() -> Unit) {
             activity.onActivity { vm = ViewModelProvider(it)[Theater::class.java] }
+            val enabled = runBlocking { vm.sources.filterNotNull().first().phoneRemote }
             try {
                 if (localOnly) {
                     wire = RemoteWire(hub, "127.0.0.1", 18969)
@@ -107,6 +156,10 @@ class RemoteInstrumentedTest {
             } finally {
                 activity.onActivity { hub.stop() }
                 wire?.stop()
+                if (!localOnly && vm.settings.phoneRemote != enabled) {
+                    runBlocking { vm.app.sources.phoneRemote(enabled) }
+                    await("restore phone remote") { vm.settings.phoneRemote == enabled }
+                }
             }
         }
 
@@ -116,6 +169,12 @@ class RemoteInstrumentedTest {
                 activity.onActivity { ticket = hub.access.issue() }
                 return ticket
             }
+            if (!hub.enabled) {
+                activity.onActivity { hub.setServiceEnabled(true) }
+                await("service without QR") { hub.enabled && hub.address.isNotEmpty() }
+                assertFalse(hub.panel)
+                assertTrue(hub.ticket.isEmpty())
+            }
             activity.onActivity { hub.open() }
             await("new QR") {
                 check(hub.error.isEmpty()) { hub.error }
@@ -124,11 +183,11 @@ class RemoteInstrumentedTest {
             return hub.ticket
         }
 
-        fun grant(enabled: Boolean) {
+        fun grant(enabled: Boolean, keep: Boolean = false) {
             await("device") { !hub.panel && (localOnly || hub.devices.size == 1) }
             activity.onActivity {
-                if (localOnly) hub.access.grant(hub.access.peers.single(), enabled)
-                else hub.grant(hub.devices.single(), enabled)
+                if (localOnly) hub.access.grant(hub.access.peers.single(), enabled, keep)
+                else hub.grant(hub.devices.single(), enabled, keep)
             }
         }
 
@@ -140,6 +199,239 @@ class RemoteInstrumentedTest {
 
     private fun withEndpoint(test: Endpoint.() -> Unit) {
         ActivityScenario.launch(MainActivity::class.java).use { Endpoint(it).use(test) }
+    }
+
+    @Test fun pauseCodeRefreshesAfterScanAndDisappearsOnResumeWithoutDisconnecting() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("arcFixtures") == "true" && args.getString("arcLoopback") != "true")
+        withEndpoint {
+            val corner = "暂停扫码遥控"
+            fun key(code: Int) = instrumentation.sendKeyDownUpSync(code)
+            fun nextCode(old: String = ""): String {
+                await("decodable pause code") {
+                    val code = hub.ticket
+                    code.isNotEmpty() && code != old && !hub.panel && visibleCode(address + "/#" + code, corner)
+                }
+                return hub.ticket
+            }
+            fun hidden() = await("pause code withdrawn") {
+                !hub.panel && hub.ticket.isEmpty() && hub.access.code.isEmpty() && boundsOf(corner) == null
+            }
+            activity.onActivity { hub.setServiceEnabled(true) }
+            await("service ready") { hub.address.isNotBlank() }
+            activity.onActivity { vm.sample() }
+            await("opening timeline") { boundsOf("播放进度") != null }
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            await("playing") { boundsOf("暂停") != null }
+            hidden()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            val first = nextCode()
+            await("above controls") {
+                val progress = boundsOf("播放进度") ?: return@await false
+                val qr = boundsOf(corner) ?: return@await false
+                qr.bottom < progress.top && qr.left > progress.centerX()
+            }
+            key(KeyEvent.KEYCODE_BACK)
+            await("compact pause") {
+                val progress = boundsOf("暂停进度") ?: return@await false
+                val qr = boundsOf(corner) ?: return@await false
+                val pause = boundsOf("已暂停") ?: return@await false
+                // Immersive mode can clip the thin progress line out of the accessibility tree's visible bounds.
+                val bottom = if (progress.isEmpty) pause.centerY() * 2 else progress.top
+                qr.bottom < bottom && qr.centerY() > pause.centerY() && qr.left > pause.centerX() &&
+                    !Rect.intersects(qr, pause)
+            }
+            assertEquals(first, hub.ticket)
+            Phone(address, first).use { phone ->
+                val player = phone.state("connected while paused") {
+                    !it.getBoolean("panel") && !it.getBoolean("manager") && !it.getJSONObject("player").getBoolean("playing")
+                }.getJSONObject("player")
+                val pid = player.getString("pid")
+                val afterScan = nextCode(first)
+                activity.onActivity { assertNull(hub.access.enter(first, "", secret(), "Android")) }
+                // Simulate the same deadline reset that RemoteAccess.expire performs after two minutes.
+                activity.onActivity { hub.access.hide() }
+                val refreshed = nextCode(afterScan)
+                phone.request("resume", "pid" to pid)
+                hidden()
+                activity.onActivity { assertNull(hub.access.enter(refreshed, "", secret(), "Android")) }
+                phone.request("pause", "pid" to pid)
+                nextCode(refreshed)
+                activity.onActivity { hub.open() }
+                await("manual dialog owns the code") {
+                    hub.panel && boundsOf(corner) == null && visibleCode(address + "/#" + hub.ticket)
+                }
+                val manual = hub.ticket
+                key(KeyEvent.KEYCODE_BACK)
+                nextCode(manual)
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+                hidden()
+                assertTrue(phone.request("sync").getJSONObject("player").getBoolean("playing"))
+                phone.request("pause", "pid" to pid)
+                nextCode()
+                activity.onActivity { hub.setServiceEnabled(false) }
+                await("remote disabled") { !hub.enabled && hub.address.isEmpty() }
+                hidden()
+                await("still paused with remote off") { boundsOf("已暂停") != null }
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+                await("playing with remote off") { boundsOf("已暂停") == null }
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+                await("paused with remote off") { boundsOf("已暂停") != null }
+                hidden()
+            }
+        }
+    }
+
+    @Test fun projectorSwitchesAreIndependentAndOnlyTheQrActionShowsACode() = runBlocking<Unit> {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("arcFixtures") == "true" && args.getString("arcLoopback") != "true")
+        val app = instrumentation.targetContext.applicationContext as ArcLightApp
+        val original = app.sources.state.filterNotNull().first()
+        assumeTrue(original.sites.all { it.api.host == "127.0.0.1" } && !original.canUndo && !original.phoneRemote)
+        val demo = app.network.importFrom("http://127.0.0.1:18758/sources.json", true)
+        fun click(label: String) {
+            fun find(node: AccessibilityNodeInfo, parent: AccessibilityNodeInfo?): Boolean {
+                val button = if (node.isClickable) node else parent
+                if (node.text?.toString() == label || node.contentDescription?.toString() == label) {
+                    if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
+                }
+                return (0 until node.childCount).any { i -> node.getChild(i)?.let { find(it, button) } == true }
+            }
+            await(label) { instrumentation.uiAutomation.activeRoot()?.let { find(it, null) } == true }
+        }
+        try {
+            app.sources.replace(demo, true)
+            app.sources.state.filterNotNull().first { it.active.size == 2 }
+            withEndpoint {
+                activity.onActivity { vm.open(tv.arclight.Page.SITES) }
+                click("手机遥控")
+                await("enabled") { vm.settings.phoneRemote && hub.address.isNotEmpty() }
+                assertFalse(hub.panel)
+                assertEquals("", hub.ticket)
+                click("样片二号")
+                await("one source") { vm.settings.active.map { it.name } == listOf("样片一号") }
+                click("样片二号")
+                await("both sources") { vm.settings.active.size == 2 }
+                click("手机遥控二维码")
+                await("code") { hub.panel && hub.ticket.isNotEmpty() }
+                await("decode the QR displayed on the device") { visibleCode(hub.address + "/#" + hub.ticket) }
+                click("收起")
+                await("hidden") { !hub.panel && hub.ticket.isEmpty() && hub.address.isNotEmpty() }
+                activity.moveToState(Lifecycle.State.CREATED)
+                assertTrue(hub.address.isEmpty())
+                activity.moveToState(Lifecycle.State.RESUMED)
+                await("foreground") { hub.address.isNotEmpty() && !hub.panel && hub.ticket.isEmpty() }
+                click("手机遥控")
+                await("off") { !vm.settings.phoneRemote && hub.address.isEmpty() && !hub.panel }
+            }
+        } finally {
+            app.sources.undo()
+            await("restore settings") { app.sources.state.value == original }
+        }
+    }
+
+    // Use the packaged page and a real layout engine. An HTTP-only check cannot catch an
+    // IntersectionObserver waiting forever for an image with display:none.
+    @Test fun browserLoadsPostersAndConfirmsSettings() = runBlocking<Unit> {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 26 &&
+            (WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0) >= 92)
+        val app = instrumentation.targetContext.applicationContext as ArcLightApp
+        val original = app.sources.state.filterNotNull().first()
+        assumeTrue(original.sites.all { it.api.host == "127.0.0.1" } && !original.canUndo)
+        val demo = app.network.importFrom("http://127.0.0.1:18758/sources.json", true)
+        try {
+            app.sources.replace(demo, true)
+            app.sources.state.filterNotNull().first { it.active.size == 2 }
+            withEndpoint {
+                val ticket = issue()
+                val link = scan(address + "/#" + ticket)
+                lateinit var web: WebView
+                fun openPage(url: String) = activity.onActivity { screen ->
+                    web = WebView(screen).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        val width = (390 * resources.displayMetrics.density).toInt()
+                        screen.addContentView(this, ViewGroup.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT))
+                        loadUrl(url)
+                    }
+                }
+                fun closePage() = activity.onActivity {
+                    (web.parent as? ViewGroup)?.removeView(web)
+                    web.destroy()
+                }
+                openPage(link)
+                fun js(script: String): String {
+                    val result = LinkedBlockingQueue<String>()
+                    activity.onActivity { web.evaluateJavascript(script) { result.offer(it ?: "null") } }
+                    return checkNotNull(result.poll(5, TimeUnit.SECONDS))
+                }
+                fun expect(label: String, script: String) = await(label) { js("Boolean($script)") == "true" }
+                fun click(op: String) {
+                    val selector = "document.querySelector('[data-op=\"$op\"]')"
+                    expect(op, selector)
+                    js("$selector.click()")
+                }
+                try {
+                    click("nav:1")
+                    js("document.querySelector('#query').value='海报联调';document.querySelector('#find button').click()")
+                    expect("search results", "document.querySelectorAll('#rows .ar-item').length === 30")
+                    val images = "document.querySelectorAll('#rows img.artwork')"
+                    expect("first three decoded posters", "[0,1,2].every(i => $images[i]?.naturalWidth > 0 && $images[i].getBoundingClientRect().width > 0)")
+                    js("$images[11].parentElement.scrollIntoView()")
+                    expect("poster after scrolling", "$images[11].naturalWidth > 0")
+                    js("$images[11].closest('button').click()")
+                    expect("same poster in details", "document.querySelector('.ar-sheet img.artwork')?.naturalWidth > 0")
+                    click("close")
+                    grant(true)
+                    expect("manager", "document.querySelector('.ar-mode')?.textContent === '管理者'")
+                    expect("bookmark without ticket", "!location.hash && localStorage.getItem('session')")
+                    val first = hub.access.peers.single()
+                    val originalConnection = first.connection
+                    closePage()
+                    openPage(address + "/")
+                    expect("new tab without QR", "document.querySelector('.ar-mode')?.textContent === '管理者'")
+                    assertSame(first, hub.access.peers.single())
+                    assertTrue(first.connection > originalConnection)
+                    val fresh = issue()
+                    closePage()
+                    openPage(address + "/#" + fresh)
+                    expect("repeat scan", "document.querySelector('.ar-mode')?.textContent === '管理者'")
+                    await("new ticket consumed") { hub.access.code.isEmpty() && !hub.panel }
+                    assertSame(first, hub.access.peers.single())
+                    click("nav:3")
+                    for ((op, initial) in listOf("automatic" to original.automatic, "reduced" to original.reducedMotion)) {
+                        fun value() = if (op == "automatic") vm.settings.automatic else vm.settings.reducedMotion
+                        val row = "document.querySelector('[data-op=\"$op\"]')"
+                        click(op)
+                        expect("confirmation before change", "document.querySelector('[data-op=\"confirmSetting\"]')")
+                        assertEquals(initial, value())
+                        click("close")
+                        assertEquals(initial, value())
+                        click(op)
+                        click("confirmSetting")
+                        await("saved $op") { value() != initial }
+                        val status = if (initial) "已关闭" else "已开启"
+                        expect("visible state $op", "$row.textContent.includes('$status') && document.querySelector('.ar-mask').hidden")
+                    }
+                    click("automatic")
+                    grant(false)
+                    expect("permission change cancels confirmation", "!document.querySelector('[data-op=\"confirmSetting\"]') && document.querySelector('.ar-mode')?.textContent === '访客'")
+                    click("session")
+                    js("document.querySelector('.ar-sheet [data-op=\"disconnect\"]').click()")
+                    click("leave")
+                    expect("forget device", "!localStorage.getItem('session') && !localStorage.getItem('device')")
+                    await("removed on TV") { hub.access.peers.isEmpty() }
+                } finally {
+                    closePage()
+                }
+            }
+        } finally {
+            app.sources.automatic(original.automatic)
+            app.sources.reducedMotion(original.reducedMotion)
+            app.sources.undo()
+            await("restore browser fixture") { app.sources.state.value == original }
+        }
     }
 
     @Test fun scanControlAndRevoke() {
@@ -170,18 +462,55 @@ class RemoteInstrumentedTest {
                 phone.state("management") { it.has("manage") }
                 phone.request("key", "key" to "home")
                 phone.request("list", "section" to "favorites")
-                Phone(address, "", session).use { resumed ->
+                Phone(address, "", session).use { wrongDevice ->
+                    wrongDevice.until("wrong device refused") { it.optBoolean("expired") }
+                }
+                Phone(address, "", session, phone.proof).use { resumed ->
                     resumed.state("session restored") { it.has("manage") }
-                    phone.until("older socket closed") { it.optBoolean("expired") }
+                    phone.until("older socket closed") { it.optBoolean("expired") && it.optBoolean("replaced") }
                     grant(false)
                     resumed.state("back to guest") { !it.has("manage") }
                     resumed.request("list", "section" to "favorites", denied = true)
                     revoke()
                     resumed.until("disconnected") { it.optBoolean("expired") }
                 }
-                Phone(address, "", session).use { revoked ->
+                Phone(address, "", session, phone.proof).use { revoked ->
                     revoked.until("revoked") { it.optBoolean("expired") }
                 }
+            }
+        }
+    }
+
+    @Test fun trustedBrowserReturnsAfterRestartUntilRevoked() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        withEndpoint {
+            val proof = secret()
+            val first = issue()
+            try {
+                val session = Phone(address, first, proof = proof).use { phone ->
+                    val token = phone.until("token") { it.has("session") }.getString("session")
+                    grant(true, keep = true)
+                    phone.state("remembered") { it.optJSONObject("manage")?.optBoolean("trusted") == true }
+                    token
+                }
+                activity.moveToState(Lifecycle.State.CREATED)
+                activity.moveToState(Lifecycle.State.RESUMED)
+                issue()
+                Phone(address, "", session, proof).use { restored ->
+                    restored.state("trusted again") { it.optJSONObject("manage")?.optBoolean("trusted") == true }
+                    grant(false)
+                    restored.state("guest again") { !it.has("manage") }
+                }
+                activity.moveToState(Lifecycle.State.CREATED)
+                activity.moveToState(Lifecycle.State.RESUMED)
+                issue()
+                Phone(address, "", session, proof).use { revoked ->
+                    revoked.until("rescan required") { it.optBoolean("expired") }
+                }
+            } finally {
+                val key = tv.arclight.remote.digest(proof)
+                vm.app.getSharedPreferences("remote-phones", android.content.Context.MODE_PRIVATE)
+                    .edit().remove(key).remove("session-$key").apply()
             }
         }
     }
@@ -319,6 +648,13 @@ class RemoteInstrumentedTest {
                     }
                     return key
                 }
+                // The timeline can expose the duration before the first frame is ready.
+                // Playback ignores seeks during startup, so wait for actual progress.
+                fun Phone.playing(title: String): JSONObject = state("playing " + title) {
+                    val p = it.optJSONObject("player")
+                    p?.optString("title") == title && p.getLong("length") > 2000 &&
+                        p.getLong("position") > 0 && p.getBoolean("playing") && !p.getBoolean("buffering")
+                }.getJSONObject("player")
                 connect().use { phone ->
                     grant(true)
                     phone.state("authorized") { it.has("manage") }
@@ -336,9 +672,7 @@ class RemoteInstrumentedTest {
                     phone.request("favorite", "key" to first, "value" to true)
                     await("favorite") { phone.request("list", "section" to "favorites").optInt("total") > 0 }
                     phone.request("play", "key" to first)
-                    val info = phone.state("HLS") { it.optJSONObject("player")?.optLong("length") ?: 0 > 2000 }
-                        .getJSONObject("player")
-                    assertEquals("湖畔来信", info.getString("title"))
+                    val info = phone.playing("湖畔来信")
                     val pid = info.getString("pid")
                     phone.request("pause", "pid" to pid)
                     phone.request("seek", "pid" to pid, "value" to 2300)
@@ -346,6 +680,7 @@ class RemoteInstrumentedTest {
                     phone.request("volume", "pid" to pid, "value" to 55)
                     val paused = phone.request("sync").getJSONObject("player")
                     assertFalse(paused.getBoolean("playing"))
+                    assertEquals(2300L, paused.getLong("position"))
                     assertEquals(55, paused.getInt("volume"))
                     assertEquals(1.25, paused.getDouble("speed"), .01)
                     assertTrue(paused.has("buffered") && paused.has("changes"))
@@ -358,12 +693,17 @@ class RemoteInstrumentedTest {
                         assertEquals(1, phone.request("queue").getJSONArray("items").length())
                         assertEquals("湖畔来信", phone.request("list", "section" to "results")
                             .getJSONArray("items").getJSONObject(0).getString("title"))
+                        val mine = phone.find("海报联调")
+                        val theirs = guest.find("海报联调")
+                        runBlocking {
+                            val concurrent = async(Dispatchers.IO) { phone.cover(mine, 200) }
+                            guest.cover(theirs, 200)
+                            concurrent.await()
+                        }
+                        guest.cover(mine, 404)
                         phone.request("seek", "pid" to pid, "value" to info.getLong("length") - 2000)
                         phone.request("resume", "pid" to pid)
-                        val next = phone.state("next MP4") {
-                            val p = it.optJSONObject("player")
-                            p?.optString("title") == "双音轨测试" && p.getLong("length") > 2000
-                        }.getJSONObject("player")
+                        val next = phone.playing("双音轨测试")
                         phone.request("pause", "pid" to pid, denied = true)
                         assertEquals(0, phone.request("queue").getJSONArray("items").length())
                         phone.request("add", "key" to first, "episode" to 1)

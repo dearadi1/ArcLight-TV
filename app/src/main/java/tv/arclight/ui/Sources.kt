@@ -3,14 +3,22 @@ package tv.arclight.ui
 import android.content.ActivityNotFoundException
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -161,8 +169,17 @@ fun Sources(vm: Theater, settings: Settings) {
     val preview = vm.preview
     var mode by remember { mutableStateOf("") }
     var staged by remember { mutableStateOf(BuildConfig.DEBUG && vm.staged.isFile) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val onFile: (android.net.Uri?) -> Unit = { uri ->
         if (uri != null) vm.previewFile(uri)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), onFile)
+    val fileManager = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), onFile)
+    fun chooseFile() {
+        try { picker.launch(arrayOf("*/*")) }
+        catch (_: ActivityNotFoundException) {
+            try { fileManager.launch("*/*") }
+            catch (_: ActivityNotFoundException) { vm.notify("系统没有文件选择器，请从地址导入或使用手机遥控") }
+        }
     }
     val onImage: (android.net.Uri?) -> Unit = { uri ->
         if (uri != null) {
@@ -191,13 +208,15 @@ fun Sources(vm: Theater, settings: Settings) {
     }
     val controls: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Label("片源与设置", 25, bold = true)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Label("片源与设置", 25, bold = true, modifier = Modifier.weight(1f))
+                if (vm.app.online && !layout.headerQr)
+                    RemoteQrAction(vm.remote)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Action("从文件导入", Mark.FOLDER, Modifier.upToTabs().focusAt(first, !staged), primary = true, small = true, keepLabel = layout.compact) {
-                    try { picker.launch(arrayOf("*/*")) }
-                    catch (_: ActivityNotFoundException) { vm.notify("系统没有文件选择器，请从地址导入") }
-                }
-                Action("从地址导入", Mark.LINK, Modifier.upToTabs(), small = true, keepLabel = layout.compact) { mode = "link" }
+                Action("从文件导入", Mark.FOLDER, Modifier.weight(1f).upToTabs().focusAt(first, !staged),
+                    primary = true, small = true, keepLabel = true, onClick = ::chooseFile)
+                Action("从地址导入", Mark.LINK, Modifier.weight(1f).upToTabs(), small = true, keepLabel = true) { mode = "link" }
             }
             if (staged) {
                 Action("预览本机传入的文件", Mark.FOLDER, Modifier.fillMaxWidth().focusRequester(first), small = true, keepLabel = layout.compact) {
@@ -205,10 +224,10 @@ fun Sources(vm: Theater, settings: Settings) {
                     staged = false
                 }
             }
-            if (settings.canUndo || settings.sites.isNotEmpty()) {
+            if (settings.sites.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (settings.canUndo) Action("撤销导入", Mark.BACK, small = true, keepLabel = layout.compact) { mode = "undo" }
-                    if (settings.sites.isNotEmpty()) Action("清空片源", Mark.TRASH, small = true, caution = true, keepLabel = layout.compact) { mode = "clear" }
+                    Action("导出片源", Mark.EXPORT, Modifier.weight(1f), small = true, keepLabel = true, onClick = vm::prepareSiteExport)
+                    Action("清除片源", Mark.TRASH, Modifier.weight(1f), small = true, caution = true, keepLabel = true) { mode = "clear" }
                 }
             }
             Spacer(Modifier.height(1.dp))
@@ -217,8 +236,15 @@ fun Sources(vm: Theater, settings: Settings) {
                 if (settings.allowHttp) vm.allowPlain(false) else mode = "plain"
             }
             SettingRow("减少动态效果", settings.reducedMotion) { vm.reduceMotion(!settings.reducedMotion) }
-            if (vm.app.online) Action("手机遥控", Mark.QR, Modifier.fillMaxWidth(), small = true, keepLabel = true,
-                chosen = vm.remote.address.isNotBlank(), onClick = vm.remote::open)
+            if (vm.app.online) {
+                val hint = when {
+                    !settings.phoneRemote -> "仅在可信局域网开启，连接未加密"
+                    vm.remote.error.isNotEmpty() -> vm.remote.error + "，点右上角重试"
+                    vm.remote.address.isBlank() -> "正在连接局域网…"
+                    else -> "点右上角二维码，连接或管理手机"
+                }
+                SettingRow("手机遥控", settings.phoneRemote, hint) { vm.remote.setServiceEnabled(!settings.phoneRemote) }
+            }
             WallpaperSetting(settings.wallpaper) { mode = "wallpaper" }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Action("声画测试", Mark.SCREEN, small = true, keepLabel = layout.compact) { vm.sample() }
@@ -242,16 +268,9 @@ fun Sources(vm: Theater, settings: Settings) {
     }
     fun androidx.compose.foundation.lazy.LazyListScope.sourceRows() {
         items(settings.sites, key = { it.key }) { site ->
-            Tile(Modifier.fillMaxWidth(), color = Color.White.copy(.045f), zoom = 1.014f, click = {
-                if (!site.api.isHttps && !settings.allowHttp) mode = "plain" else vm.toggle(site)
-            }) {
-                SourceInfo(site, when {
-                    !site.api.isHttps && !settings.allowHttp -> "已拦截"
-                    !site.enabled -> "已停用"
-                    !site.searchable -> "不搜索"
-                    !site.changeable || !site.quickSearch -> "手动"
-                    else -> "已启用"
-                })
+            val blocked = !site.api.isHttps && !settings.allowHttp
+            SourceSwitch(site, blocked) {
+                if (blocked) mode = "plain" else vm.toggle(site)
             }
         }
     }
@@ -266,8 +285,7 @@ fun Sources(vm: Theater, settings: Settings) {
         Row(Modifier.fillMaxSize().padding(bottom = if (layout.short) 10.dp else 29.dp),
             horizontalArrangement = Arrangement.spacedBy(if (layout.compact) 14.dp else 25.dp)) {
             controls(Modifier.width(if (layout.compact) 300.dp else 345.dp).verticalScroll(options))
-            Column(Modifier.weight(1f).fillMaxHeight().glass(22.dp, Color(0x9A15171D), .6f)
-                .padding(if (layout.compact) 12.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(4.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 heading()
                 if (settings.sites.isEmpty()) empty()
                 else LazyColumn(Modifier.weight(1f), state = sites, contentPadding = PaddingValues(4.dp),
@@ -286,8 +304,7 @@ fun Sources(vm: Theater, settings: Settings) {
         }
         "link" -> ImportLink(vm, close)
         "plain" -> Confirm("允许 HTTP 明文访问？", "未加密的请求、片名、视频和请求头可能被查看或修改。只对可信网络和配置启用。", "允许访问", close) { vm.allowPlain(true) }
-        "clear" -> Confirm("清空片源？", "这会移除当前片源及上次配置备份。已下载内容和观看记录会保留。", "清空片源", close) { vm.forgetSites() }
-        "undo" -> Confirm("恢复上次导入前的配置？", "本次导入的片源将被替换。下载和观看记录会保留。", "撤销导入", close) { vm.undo() }
+        "clear" -> Confirm("清除片源？", "将移除本机所有片源和上次导入的备份。收藏、观看记录和下载会保留。需要备份时，请先导出片源。", "清除片源", close) { vm.forgetSites() }
         "about" -> Sheet("弧光  ·  ${BuildConfig.VERSION_NAME}", close) {
             Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -304,28 +321,84 @@ fun Sources(vm: Theater, settings: Settings) {
         "license" -> LicenseSheet(close)
     }
     if (preview != null) PreviewSheet(vm, preview)
+    vm.siteExport?.let { SiteExportSheet(vm, it) }
+}
+
+private fun Modifier.switchDrag(on: Boolean, toggle: () -> Unit) = pointerInput(on) {
+    var distance = 0f
+    detectHorizontalDragGestures(
+        onDragStart = { distance = 0f },
+        onDragEnd = { if (kotlin.math.abs(distance) > 3.dp.toPx() && (distance > 0) != on) toggle() },
+    ) { _, delta -> distance += delta }
 }
 
 @Composable
-internal fun SettingRow(label: String, on: Boolean, description: String = "", toggle: () -> Unit) {
+private fun SwitchThumb(on: Boolean) {
     val motion = LocalMotion.current
     val offset = animateFloatAsState(if (on) 1f else 0f, if (motion) spring(.77f, 580f) else snap(), label = "switch")
     val color by animateColorAsState(if (on) Color(0xFF38B869) else Color(0xFF5B5D65),
         if (motion) tween(170) else snap(), label = "switch color")
-    Tile(Modifier.fillMaxWidth().semantics { stateDescription = if (on) "开启" else "关闭" },
-        13.dp, Color(0xFF222329), Ink, outline = false, zoom = 1.025f, click = toggle) { focused ->
+    Box(Modifier.size(36.dp, 21.dp).background(color, Pill).padding(2.dp)) {
+        Box(Modifier.size(17.dp).graphicsLayer { translationX = offset.value * 15.dp.toPx() }.background(Color.White, Pill))
+    }
+}
+
+@Composable
+internal fun SettingTile(modifier: Modifier, click: () -> Unit, content: @Composable () -> Unit) {
+    Tile(modifier.fillMaxWidth(), 13.dp, GlassCardFill, GlassCardFocus, zoom = 1.025f,
+        reflective = true, click = click) { content() }
+}
+
+@Composable
+internal fun SettingRow(label: String, on: Boolean, description: String = "", toggle: () -> Unit) {
+    val current by rememberUpdatedState(toggle)
+    SettingTile(Modifier.switchDrag(on) { current() }.semantics {
+        role = Role.Switch
+        toggleableState = ToggleableState(on)
+        stateDescription = if (on) "开启" else "关闭"
+    }, click = toggle) {
         Column(Modifier.fillMaxWidth().padding(15.dp, 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label(label, 15, if (focused) OnLight else Ink, true, lines = 2, modifier = Modifier.weight(1f).padding(end = 6.dp))
-                Box(Modifier.size(36.dp, 21.dp).background(color, Pill).padding(2.dp)) {
-                    Box(Modifier.size(17.dp).graphicsLayer { translationX = offset.value * 15.dp.toPx() }
-                        .background(Color.White, Pill))
-                }
+                Label(label, 15, Ink, true, lines = 2, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                SwitchThumb(on)
             }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(5.dp))
-                Label(description, 12, if (focused) Color(0xFF55565C) else Secondary, lines = 2)
+                Label(description, 12, Secondary, lines = 2)
             }
+        }
+    }
+}
+
+@Composable
+private fun SourceSwitch(site: Site, blocked: Boolean, toggle: () -> Unit) {
+    val on = site.enabled && !blocked
+    val status = when {
+        blocked -> "已拦截"
+        !site.enabled -> "已停用"
+        !site.searchable -> "不搜索"
+        !site.changeable || !site.quickSearch -> "手动"
+        else -> "已启用"
+    }
+    var focused by remember { mutableStateOf(false) }
+    val current by rememberUpdatedState(toggle)
+    val shape = RoundedCornerShape(13.dp)
+    val frame = if (focused) Modifier.border(2.dp, Ink, shape).background(GlassCardFocus, shape) else Modifier.glass(13.dp)
+    Row(Modifier.fillMaxWidth().then(frame)
+        .padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Label(site.name, 15, bold = true)
+            Label(site.api.host, 12, Secondary)
+        }
+        if (!site.api.isHttps) Chip("HTTP", Warn)
+        Label(status, 13, if (blocked) Warn else if (on) Accent else Secondary)
+        // One focus target for a remote. On touch screens, scrolling or tapping the name is harmless.
+        Box(Modifier.size(62.dp, 58.dp).onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = site.name; stateDescription = status }
+            .switchDrag(on) { current() }
+            .toggleable(value = on, role = Role.Switch) { toggle() }, contentAlignment = Alignment.Center) {
+            SwitchThumb(on)
         }
     }
 }
@@ -354,15 +427,15 @@ private fun ImportLink(vm: Theater, close: () -> Unit) {
 }
 
 @Composable
-private fun SourceInfo(site: Site, status: String = "") {
+private fun SourceInfo(site: Site) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Label(site.name, 15, bold = true)
             Label(site.api.host, 12, Muted)
         }
+        if (!site.enabled) Chip("已停用", Secondary)
         if (!site.api.isHttps) Chip("HTTP", Warn)
-        if (status.isNotEmpty()) Label(status, 14, if (status == "已启用") Accent else Secondary)
     }
 }
 
@@ -377,7 +450,8 @@ private fun PreviewSheet(vm: Theater, preview: Preview) {
         LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(4.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)) {
             items(preview.sites, key = { it.key }) { site ->
-                Tile(Modifier.fillMaxWidth(), 9.dp, Night, zoom = 1.01f, click = {}) { SourceInfo(site) }
+                Tile(Modifier.fillMaxWidth(), 13.dp, GlassCardFill, GlassCardFocus, zoom = 1.01f,
+                    reflective = true, click = {}) { SourceInfo(site) }
             }
         }
         val first = rememberInitialFocus()

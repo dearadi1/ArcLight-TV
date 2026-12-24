@@ -1,6 +1,7 @@
 'use strict'
 
-// A scan authorizes one browser tab. Only the optional device proof survives closing it.
+// The browser keeps a device secret and a separate, revocable session for this projector.
+// Neither appears in a bookmark, HTTP URL or cookie.
 function connectRemote(onState, onDrop) {
     const load = (key, persist = false) => {
         try { return (persist ? localStorage : sessionStorage).getItem(key) || '' }
@@ -16,7 +17,7 @@ function connectRemote(onState, onDrop) {
 
     let ticket = location.hash.slice(1)
     if (ticket) history.replaceState(null, '', '/')
-    let session = ticket ? '' : load('session')
+    let session = load('session', true) || load('session')
     let proof = load('device', true)
     if (!proof && window.crypto?.getRandomValues) {
         const bytes = crypto.getRandomValues(new Uint8Array(24))
@@ -27,6 +28,12 @@ function connectRemote(onState, onDrop) {
     let socket, retry, retries = 0, id = 0, online = false, ended = false
     const pending = new Map()
     const uploads = new Set()
+    function saved() { return Boolean(session && proof && load('session', true) === session) }
+    function forgetSession() {
+        if (load('session', true) === session) save('session', '', true)
+        save('session', '')
+        session = ''
+    }
 
     function call(op, args = {}) {
         return new Promise((resolve, reject) => {
@@ -47,15 +54,21 @@ function connectRemote(onState, onDrop) {
         const timer = setTimeout(() => cancel.abort(), 65000)
         uploads.add(cancel)
         try {
-            const response = await fetch('/' + path, {
+            const request = () => fetch('/' + path, {
                 method: 'POST', body, signal: cancel.signal,
                 headers: { 'X-Session': session, 'X-Item': key },
                 credentials: 'omit', cache: 'no-store', redirect: 'error'
             })
+            let response = await request()
+            // Other phones share the projector's three image slots. Never replay a write.
+            for (let i = 0; key && response.status === 429 && i < 3; i++) {
+                await new Promise(resolve => setTimeout(resolve, 350 * 2 ** i + Math.random() * 180))
+                response = await request()
+            }
             if (response.status === 429) throw Error('请求繁忙，请稍后再试')
             if (response.status === 413) throw Error('文件过大或为空')
             if (response.status === 403) throw Error('权限已改变，请重新连接')
-            if (key && response.ok) return await response.blob()
+            if (key) return response.ok ? await response.blob() : null
             const result = await response.json()
             if (result.error) throw Error(result.error)
             return result
@@ -74,7 +87,7 @@ function connectRemote(onState, onDrop) {
         uploads.forEach(control => control.abort())
     }
 
-    function disconnect(permanent = false) {
+    function disconnect(permanent = false, replaced = false) {
         if (ended) return
         clearTimeout(retry)
         online = false
@@ -83,11 +96,8 @@ function connectRemote(onState, onDrop) {
         socket = null
         current?.close()
         cancelPending()
-        if (ended) {
-            session = ticket = ''
-            save('session', '')
-        }
-        onDrop(ended, retries)
+        if (ended) ticket = ''
+        onDrop(ended, retries, replaced)
         if (!ended && retries < 7) retry = setTimeout(open, Math.min(500 * 2 ** retries++, 7000))
     }
 
@@ -103,10 +113,22 @@ function connectRemote(onState, onDrop) {
         ws.onmessage = event => {
             if (socket !== ws) return
             const msg = JSON.parse(event.data)
-            if (msg.expired) return disconnect(true)
+            if (msg.expired) {
+                // Scanners may reopen an old link. Retry only with our own saved credentials.
+                if (ticket && session) {
+                    ticket = ''
+                    return disconnect()
+                }
+                // A previous tab being replaced or the service shutting down must not erase
+                // the new tab's session or a trusted browser's 30-day return credentials.
+                if (!online && !msg.replaced) forgetSession()
+                return disconnect(true, msg.replaced)
+            }
             if (msg.session) {
                 ticket = ''
-                save('session', session = msg.session)
+                session = msg.session
+                if (proof) save('session', session, true)
+                save('session', saved() ? '' : session)
             } else if (msg.state) {
                 online = true
                 retries = 0
@@ -126,6 +148,8 @@ function connectRemote(onState, onDrop) {
 
     function leave() {
         if (online) call('leave').catch(() => {})
+        forgetSession()
+        if (load('device', true) === proof) save('device', '', true)
         disconnect(true)
     }
 
@@ -138,9 +162,10 @@ function connectRemote(onState, onDrop) {
     }
 
     window.addEventListener('online', reconnect)
+    window.addEventListener('hashchange', () => { if (location.hash) location.reload() })
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reconnect() })
     window.addEventListener('pageshow', event => { if (event.persisted) reconnect() })
     // Late replies can never replay a play, delete, or import after a disconnect.
     queueMicrotask(open)
-    return { call, sendFile, leave, reconnect, cancelPending }
+    return { call, sendFile, leave, reconnect, cancelPending, saved }
 }

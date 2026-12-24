@@ -6,6 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TabShortcutTest {
+    @Test fun bottomTabsMoveByOneScreenInVisualOrderEvenWhenSkippingSeveralTabs() {
+        val order = listOf(Page.HOME, Page.SEARCH, Page.LIBRARY, Page.SAVED, Page.SITES)
+        for ((i, from) in order.withIndex()) {
+            for ((j, to) in order.withIndex()) assertEquals(j.compareTo(i), tabDirection(from, to))
+            for (other in listOf(Page.DETAIL, Page.PLAYER)) {
+                assertEquals(0, tabDirection(from, other))
+                assertEquals(0, tabDirection(other, from))
+            }
+        }
+    }
+
     @Test fun movingAlongTabsOpensPagesAndKeepsFocusAboveTheContent() {
         val nav = TabNavigation()
         var page = Page.HOME

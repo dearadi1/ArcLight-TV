@@ -30,6 +30,7 @@ private val current = stringPreferencesKey("sites")
 private val backup = stringPreferencesKey("backup")
 private val switch = booleanPreferencesKey("switch")
 private val motion = booleanPreferencesKey("reduced_motion")
+private val remote = booleanPreferencesKey("phone_remote")
 private val background = stringPreferencesKey("wallpaper")
 private val picture = stringPreferencesKey("wallpaper_image")
 private val threads = intPreferencesKey("episode_threads")
@@ -43,7 +44,7 @@ class SiteStore(context: Context, scope: CoroutineScope, defaults: Settings = Se
     private val store = context.config
     val state = store.data.map { prefs ->
         SiteParser.saved(prefs[current], prefs.contains(backup), prefs[switch] ?: true)
-            .copy(reducedMotion = prefs[motion] ?: defaults.reducedMotion,
+            .copy(reducedMotion = prefs[motion] ?: defaults.reducedMotion, phoneRemote = prefs[remote] ?: false,
                 wallpaper = Wallpaper.restore(prefs[background]),
                 wallpaperFile = prefs[picture].orEmpty(),
                 removeWatchedOnExit = prefs[cleanup] ?: true,
@@ -76,6 +77,7 @@ class SiteStore(context: Context, scope: CoroutineScope, defaults: Settings = Se
 
     suspend fun automatic(enabled: Boolean) { store.edit { it[switch] = enabled } }
     suspend fun reducedMotion(enabled: Boolean) { store.edit { it[motion] = enabled } }
+    suspend fun phoneRemote(enabled: Boolean) { store.edit { it[remote] = enabled } }
     internal suspend fun wallpaper(value: Wallpaper, file: String = "") {
         require((value == Wallpaper.DEVICE) == file.isNotEmpty())
         store.edit {

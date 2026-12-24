@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -118,6 +120,10 @@ private fun PlayerSession(vm: Theater, viewing: Viewing) {
     val controls = (bar == PlayerBar.FULL || stopped && !dismissed) && !c.searching && pane == null
     val controlsState = remember { MutableTransitionState(controls) }
     controlsState.targetState = controls
+    val remote = vm.remote
+    val cornerCode = paused && pane == null && remote.enabled && remote.address.isNotBlank() && !remote.panel
+    val layout = LocalLayout.current
+    var barHeight by remember { mutableIntStateOf(0) }
     val seekState = remember { MutableTransitionState(false) }
     val timeline = !controls && !paused && !stopped && !c.searching && pane == null &&
         (bar == PlayerBar.OPENING || bar == PlayerBar.SEEK || scrubbing)
@@ -307,9 +313,11 @@ private fun PlayerSession(vm: Theater, viewing: Viewing) {
             exit = if (motion) fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 6 }
                 else ExitTransition.None) {
             CompositionLocalProvider(LocalAutoFocus provides controls) {
-                PlayerControls(c, seeker, controls, Modifier.focusProperties { canFocus = controls },
+                PlayerControls(c, seeker, controls, Modifier.focusProperties { canFocus = controls }
+                    .onSizeChanged { barHeight = it.height },
                     ::open, ::toggle, { activity++ }, exit = vm::leavePlayer,
-                    remote = if (vm.app.online) vm.remote::open else null)
+                    remote = if (vm.app.online) remote::open else null,
+                    reserveCorner = layout.codeBesideTitle && cornerCode)
             }
         }
         AnimatedVisibility(visibleState = seekState,
@@ -354,7 +362,20 @@ private fun PlayerSession(vm: Theater, viewing: Viewing) {
             PausedPicture(seeker.target ?: c.progress, c.length, Modifier.fillMaxSize())
         }
         if (paused) {
-            PauseClock(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(end = Edge, top = 25.dp))
+            val raised = controls || controlsState.currentState
+            val moveClock = cornerCode && layout.short && raised
+            PauseClock(Modifier.align(if (moveClock) Alignment.TopStart else Alignment.TopEnd)
+                .safeDrawingPadding().padding(horizontal = Edge).padding(top = 25.dp))
+            if (cornerCode) {
+                // On narrow screens use the measured title height, including system font scaling.
+                val bottom = when {
+                    !raised -> 32.dp
+                    layout.codeBesideTitle -> layout.pauseCodeInset
+                    else -> (with(LocalDensity.current) { barHeight.toDp() } - 36.dp).coerceAtLeast(layout.pauseCodeInset)
+                }
+                PauseRemoteCode(remote, Modifier.align(Alignment.BottomEnd).safeDrawingPadding()
+                    .padding(end = Edge, bottom = bottom, top = if (moveClock) 8.dp else 64.dp))
+            }
         }
     }
     when (pane) {

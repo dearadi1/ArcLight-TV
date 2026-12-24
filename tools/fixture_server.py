@@ -15,6 +15,9 @@ parser.add_argument("--config", type=Path, default=Path(".local/checks/demo.loca
 args = parser.parse_args()
 root = args.directory.resolve()
 base = f"http://127.0.0.1:{args.port}"
+posters = {f"posters/{theme}.webp": Path(__file__).resolve().parents[1] /
+           f"app/src/main/res/drawable-nodpi/thumb_{theme}_tall.webp"
+           for theme in ("forest", "dawn", "rain", "orbit", "cinema")}
 config = {"sites": [
     dict(key=name, type=1, name=title, api=f"{base}/{name}?pagesize=100",
          changeable=1, quickSearch=1, searchable=1, timeout=15, header={"X-Fixture": name})
@@ -82,6 +85,11 @@ def catalog(key, query):
     if query.get("pg", ["1"])[0] != "1":
         return []
     term = query.get("wd", [""])[0]
+    if term == "海报联调":
+        # More rows than a phone can display. The final two exercise broken and absent images.
+        for i, doc in enumerate(docs[:-2]):
+            doc["vod_pic"] = f"{base}/{list(posters)[i % len(posters)]}"
+        docs[-2]["vod_pic"] = f"{base}/posters/missing.webp"
     filtering = [doc for doc in docs if term in (doc["vod_name"], doc["vod_id"])]
     if key == "beta":
         time.sleep(.6)
@@ -138,6 +146,12 @@ class Handler(BaseHTTPRequestHandler):
         print(f"{datetime.now().isoformat(timespec='milliseconds')} {name} {episode} {self.headers.get('Range', '')}", flush=True)
         if name == "sources.json":
             return self.reply(args.config.read_bytes(), "application/json")
+        if name in posters:
+            if self.headers.get("X-Fixture"):
+                return self.send_error(403)
+            return self.reply(posters[name].read_bytes(), "image/webp")
+        if name == "posters/missing.webp":
+            return self.send_error(404)
         if name in ("alpha", "beta"):
             params = parse_qs(url.query)
             if params.get("pagesize") != ["100"] or self.headers.get("X-Fixture") != name:

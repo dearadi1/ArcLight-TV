@@ -26,9 +26,20 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     private val app = vm.app
     private val trust by lazy { app.getSharedPreferences("remote-phones", Context.MODE_PRIVATE) }
     private fun trusted(key: String) = trust.getLong(key, 0) > System.currentTimeMillis()
-    override val access = RemoteAccess(SystemClock::elapsedRealtime, ::trusted) { key, grant ->
+    private fun rememberedSession(key: String, token: String) =
+        trust.getString("session-$key", null)?.let { it == digest(token) } == true
+    private fun remembered(peer: RemoteAccess.Peer) = peer.device.isNotEmpty() &&
+        trusted(peer.device) && rememberedSession(peer.device, peer.token)
+    override val access = RemoteAccess(SystemClock::elapsedRealtime, ::trusted, ::rememberedSession) { peer, grant ->
+        val key = peer.device
         trust.edit {
-            if (grant) putLong(key, System.currentTimeMillis() + 30L * 86_400_000) else remove(key)
+            if (grant) {
+                putLong(key, System.currentTimeMillis() + 30L * 86_400_000)
+                putString("session-$key", digest(peer.token))
+            } else {
+                remove(key)
+                remove("session-$key")
+            }
         }
     }
     val plan = ViewingPlan(SystemClock::elapsedRealtime)
@@ -51,7 +62,11 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     var keys: ((String) -> Unit)? = null
     var input: ((String) -> Unit)? = null
 
-    var panel by mutableStateOf(false)
+    // One ticket at a time. Only the explicit dialog blocks remote navigation.
+    private enum class Pairing { CLOSED, PANEL, PAUSE }
+    private var pairing by mutableStateOf(Pairing.CLOSED)
+    val panel get() = pairing == Pairing.PANEL
+    var enabled by mutableStateOf(false)
         private set
     var address by mutableStateOf("")
         private set
@@ -75,18 +90,43 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         return cm.getLinkProperties(net)?.linkAddresses?.map { it.address }?.firstOrNull(::lanAddress)?.hostAddress
     }
 
+    fun setServiceEnabled(value: Boolean) {
+        scope.launch {
+            try {
+                app.sources.phoneRemote(value)
+            } catch (_: java.io.IOException) {
+                vm.notify("手机遥控设置未保存")
+            }
+        }
+    }
+
+    fun configure(value: Boolean) {
+        enabled = value && app.online
+        if (!enabled) stop() else if (run == null) start()
+    }
+
     fun open() {
-        panel = true
+        pairing = Pairing.PANEL
+        if (!enabled) return
         if (address.isNotEmpty()) renew() else if (run == null) start()
     }
 
+    fun pauseCode(visible: Boolean) {
+        // The dialog may have taken over between composition and disposal of the corner code.
+        if (panel) return
+        if (visible && enabled && address.isNotEmpty()) {
+            pairing = Pairing.PAUSE
+            renew()
+        } else if (pairing == Pairing.PAUSE) dismiss()
+    }
+
     fun dismiss() {
-        panel = false
+        pairing = Pairing.CLOSED
         access.hide()
         ticket = ""
     }
     fun renew() {
-        if (panel && address.isNotBlank()) {
+        if (pairing != Pairing.CLOSED && address.isNotBlank()) {
             ticket = access.issue()
             seconds = 120
         }
@@ -109,16 +149,22 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     private fun updateDevices() {
         access.expire()
         val peers = access.peers
-        clients.keys.toList().filter { it !in peers || clients[it]?.first != it.permissions }.forEach {
+        // Remember the browser for longer than its temporary search results and import preview.
+        val now = SystemClock.elapsedRealtime()
+        clients.keys.toList().filter {
+            it !in peers || clients[it]?.first != it.permissions || (!it.online && now - it.lastSeen >= 60_000)
+        }.forEach {
             clients.remove(it)?.second?.scope?.cancel()
         }
-        devices = peers.map { Device(it, it.manager, it.device.isNotEmpty() && trusted(it.device), it.online) }
+        devices = peers.map { Device(it, it.manager, remembered(it), it.online) }
         if (ticket.isNotEmpty() && ticket != access.code) {
-            ticket = ""
-            if (access.deadline > 0L) {
-                dismiss()
-                peers.lastOrNull()?.let { vm.notify(it.name + " 已连接，可在「手机遥控」中管理") }
+            val scanned = access.deadline > 0L
+            when {
+                pairing == Pairing.PAUSE -> renew()
+                scanned -> dismiss()
+                else -> ticket = ""
             }
+            if (scanned) peers.lastOrNull()?.let { vm.notify(it.name + " 已连接，可在「手机遥控」中管理") }
         }
         seconds = ((access.deadline - SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0).toInt()
     }
@@ -166,6 +212,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
 
     private fun clear() {
         run = null
+        if (!panel) pairing = Pairing.CLOSED
         playNumber++
         access.clear()
         clients.values.forEach { it.second.scope.cancel() }
@@ -228,7 +275,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
             "sites" to settings.searchSites(SearchMode.MANUAL).size, "results" to user.revision,
             "queue" to plan.items.size, "queueVersion" to queueVersion, "warning" to warning, "warningId" to warningNumber,
             "manage" to if (peer.manager) json("library" to libraryVersion, "wall" to settings.wallpaper.id,
-                "trusted" to (peer.device.isNotEmpty() && trusted(peer.device)),
+                "trusted" to remembered(peer),
                 "undo" to settings.canUndo, "automatic" to settings.automatic, "reduced" to settings.reducedMotion,
                 "timer" to if (plan.atEnd) -1 else plan.remaining / 1000, "typing" to (input != null)) else null)
     }

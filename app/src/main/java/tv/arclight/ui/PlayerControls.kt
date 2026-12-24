@@ -100,11 +100,11 @@ private fun SkipTen(forward: Boolean, tint: Color) {
 }
 
 @Composable
-private fun NowPlaying(c: Playback) {
+private fun NowPlaying(c: Playback, modifier: Modifier) {
     val choice = c.choice
     val local = c.saved
     val film = choice.film
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(13.dp)) {
         if (!c.initial.demo && film.poster.isNotBlank()) {
             OriginalPoster(film.poster, Modifier.size(36.dp, 51.dp).clip(RoundedCornerShape(5.dp)), localOnly = local != null)
@@ -136,7 +136,7 @@ private fun NowPlaying(c: Playback) {
 internal fun PlayerControls(
     c: Playback, seeker: SeekPreview, active: Boolean, modifier: Modifier,
     open: (PlayerPane) -> Unit, toggle: () -> Unit, interact: () -> Unit, exit: () -> Unit,
-    remote: (() -> Unit)? = null,
+    remote: (() -> Unit)? = null, reserveCorner: Boolean = false,
 ) {
     val failed = c.failure.isNotBlank()
     val first = rememberInitialFocus(failed, active, c.choice)
@@ -156,8 +156,8 @@ internal fun PlayerControls(
     Column(modifier.fillMaxWidth()
         .background(Brush.verticalGradient(0f to Color.Transparent, .32f to Color(0x8B030409), 1f to Color(0xF805060A)))
         .safeDrawingPadding().then(scroll)
-        .padding(horizontal = Edge).padding(top = if (layout.short) 12.dp else 48.dp, bottom = if (layout.short) 10.dp else 22.dp)) {
-        NowPlaying(c)
+        .padding(horizontal = Edge).padding(top = if (layout.short) 12.dp else 48.dp, bottom = layout.controlsPadding)) {
+        NowPlaying(c, Modifier.padding(end = if (reserveCorner) layout.pauseCodeSize + 28.dp else 0.dp))
         Spacer(Modifier.height(5.dp))
         Timeline(c, seeker)
         Spacer(Modifier.height(8.dp))
@@ -211,15 +211,15 @@ internal fun PlayerControls(
             }
         }
         if (split) {
-            Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { transport() }
+            Box(Modifier.fillMaxWidth().height(layout.transportHeight), contentAlignment = Alignment.Center) { transport() }
             val overflow = if (layout.contentWidth < 334.dp) Modifier.horizontalScroll(rememberScrollState()) else Modifier
-            Row(Modifier.fillMaxWidth().then(overflow).height(50.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth().then(overflow).height(layout.optionsHeight), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 navigation(Modifier)
                 settings(Modifier)
             }
         } else {
-            Box(Modifier.fillMaxWidth().height(58.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(layout.transportHeight), contentAlignment = Alignment.Center) {
                 navigation(Modifier.align(Alignment.CenterStart))
                 transport()
                 settings(Modifier.align(Alignment.CenterEnd))

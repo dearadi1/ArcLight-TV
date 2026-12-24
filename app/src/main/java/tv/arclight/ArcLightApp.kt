@@ -11,6 +11,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import tv.arclight.data.LibraryDb
 import tv.arclight.data.CinemaArtwork
 import tv.arclight.data.DeviceWallpaper
@@ -18,6 +19,7 @@ import tv.arclight.data.Network
 import tv.arclight.data.Settings
 import tv.arclight.data.SiteStore
 import tv.arclight.data.SkipStore
+import tv.arclight.data.pruneSharedSites
 import tv.arclight.data.SubjectYears
 import tv.arclight.download.OfflineStore
 
@@ -38,6 +40,7 @@ class ArcLightApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         sources
+        appScope.launch(Dispatchers.IO) { pruneSharedSites(this@ArcLightApp) }
     }
 
     @OptIn(ExperimentalCoilApi::class)
