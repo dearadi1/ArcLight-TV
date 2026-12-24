@@ -4,22 +4,30 @@ import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tv.arclight.Page
@@ -28,6 +36,21 @@ import tv.arclight.remote.RemoteError
 import tv.arclight.remote.RemoteHub
 
 internal val LocalRemote = staticCompositionLocalOf<RemoteHub?> { null }
+
+@Composable
+internal fun RemoteQrAction(hub: RemoteHub, modifier: Modifier = Modifier) {
+    val active = hub.address.isNotBlank()
+    val size = if (LocalLayout.current.compact) 40.dp else 36.dp
+    Tile(modifier.size(size).semantics {
+        contentDescription = "手机遥控二维码"
+        stateDescription = if (active) "服务已开启" else if (hub.enabled) "等待连接" else "服务已关闭"
+    }, radius = size / 2, color = GlassCardFill, focusColor = Ink, outline = false,
+        reflective = true, click = hub::open) { focused ->
+        Box(Modifier.align(Alignment.Center)) { Symbol(Mark.QR, if (focused) OnLight else Ink, 21.dp) }
+        if (active) Box(Modifier.align(Alignment.TopEnd).padding(5.dp)
+            .size(6.dp).background(if (focused) OnLight else Accent, CircleShape))
+    }
+}
 
 /** Confine navigation to the current Compose window. Never dispatch to Android or another app. */
 @Composable
@@ -66,8 +89,8 @@ internal fun BindPhoneKeys(vm: Theater? = null, dismiss: (() -> Unit)? = null) {
     }
 }
 
-internal fun pairingImage(url: String): Bitmap {
-    val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 380, 380)
+internal fun pairingImage(url: String, pixelsWide: Int = 380): Bitmap {
+    val matrix = pairingMatrix(url, pixelsWide)
     val pixels = IntArray(matrix.width * matrix.height) { i ->
         if (matrix[i % matrix.width, i / matrix.width]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
     }
@@ -75,25 +98,88 @@ internal fun pairingImage(url: String): Bitmap {
 }
 
 @Composable
-private fun PairingCode(hub: RemoteHub) {
-    val code = hub.ticket
-    val size = if (LocalLayout.current.short) 135.dp else 190.dp
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (code.isNotBlank()) key(code) {
-            val bitmap by produceState<Bitmap?>(null) {
-                val link = hub.address + "/#" + code
-                value = withContext(Dispatchers.Default) { pairingImage(link) }
+private fun PairingImage(hub: RemoteHub, size: Dp, description: String) {
+    val link = hub.address + "/#" + hub.ticket
+    // Let ZXing round each module to whole screen pixels, especially on lower-resolution TVs.
+    val width = with(LocalDensity.current) { size.roundToPx().coerceIn(1, 768) }
+    key(link, width) {
+        val bitmap by produceState<Bitmap?>(null) {
+            value = withContext(Dispatchers.Default) { pairingImage(link, width) }
+        }
+        Box(Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(Color.White), Alignment.Center) {
+            bitmap?.let {
+                Image(BitmapPainter(it.asImageBitmap(), filterQuality = FilterQuality.None), description, Modifier.fillMaxSize())
             }
-            Box(Modifier.size(size), Alignment.Center) {
-                bitmap?.let {
-                    Image(BitmapPainter(it.asImageBitmap(), filterQuality = FilterQuality.None), "手机遥控连接码", Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+internal fun PauseRemoteCode(hub: RemoteHub, modifier: Modifier) {
+    DisposableEffect(hub, hub.address) {
+        hub.pauseCode(true)
+        onDispose { hub.pauseCode(false) }
+    }
+    if (hub.ticket.isEmpty()) return
+    BoxWithConstraints(modifier) {
+        val size = minOf(LocalLayout.current.pauseCodeSize, maxHeight - 16.dp)
+        val showLabel = maxHeight >= size + 46.dp
+        if (size > 0.dp) {
+            Column(Modifier.glass(16.dp).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PairingImage(hub, size, "暂停扫码遥控")
+                if (showLabel) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Symbol(Mark.QR, Accent, 15.dp)
+                        Label("扫码遥控", 13, bold = true)
+                    }
                 }
             }
-            Label("一次有效 · " + hub.seconds + " 秒", 13, Accent)
-        } else {
-            Label("连接码已失效", 16, Secondary)
-            Action("生成新码", Mark.QR, small = true, keepLabel = true, onClick = hub::renew)
         }
+    }
+}
+
+@Composable
+private fun PairingCode(hub: RemoteHub) {
+    val code = hub.ticket
+    val layout = LocalLayout.current
+    val size = when {
+        layout.short -> 132.dp
+        layout.portrait -> (layout.height * .30f).coerceIn(144.dp, 200.dp)
+        else -> 202.dp
+    }
+    Column(Modifier.glass(18.dp).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (code.isNotBlank()) {
+            PairingImage(hub, size, "手机遥控连接码")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Symbol(Mark.CLOCK, Accent, 14.dp)
+                Label("单次有效 · ${hub.seconds} 秒", 13, Accent, bold = true)
+            }
+        } else {
+            Column(Modifier.size(size), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+                Symbol(Mark.QR, Muted, 36.dp)
+                Label("连接码已失效", 14, Secondary)
+                Action("生成新码", Mark.REFRESH, small = true, keepLabel = true, onClick = hub::renew)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairingInfo(address: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Label("手机连上同一网络后扫码", 17, bold = true, lines = 2)
+        Row(Modifier.fillMaxWidth().glass(13.dp).padding(12.dp, 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Symbol(Mark.LINK, Accent, 20.dp)
+            Column(Modifier.weight(1f)) {
+                Label("$address/", 15, Ink, bold = true, lines = 2)
+                Label("已连接过的手机可用收藏的网址重连", 12, Secondary, lines = 2)
+            }
+        }
+        Label("访客可以找片和点播，管理权限需要单独开启。连接未加密，请只在可信网络使用。", 14, Secondary, lines = 4)
     }
 }
 
@@ -102,8 +188,12 @@ internal fun RemotePanel(hub: RemoteHub) {
     if (!hub.panel) return
     if (!hub.enabled) {
         Sheet("开启手机遥控？", hub::dismiss) {
-            Label("开启后，弧光在前台时可用同一局域网的手机控制。连接未加密，请只在可信网络使用。", 15, Secondary, lines = 5)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().glass(13.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Symbol(Mark.QR, Accent, 26.dp)
+                Label("弧光在前台时，同一网络的手机可以扫码点播。连接未加密，请只在可信网络使用。", 15, Secondary, lines = 5)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action("取消", modifier = Modifier.focusRequester(rememberInitialFocus()), onClick = hub::dismiss)
                 Action("开启并显示二维码", Mark.QR, primary = true, keepLabel = true) { hub.setServiceEnabled(true) }
             }
@@ -133,13 +223,19 @@ internal fun RemotePanel(hub: RemoteHub) {
                             device.manager -> "本次管理"
                             else -> "访客"
                         }
-                        Label(device.peer.name + "  ·  " + role + if (device.online) "  ·  在线" else "  ·  离线", 16, bold = true)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            if (!device.manager) Action("允许管理", small = true) { hub.grant(device, true) }
-                            if (device.manager) Action("改为访客", small = true) { hub.grant(device, false) }
-                            if (!device.trusted && device.peer.device.isNotEmpty())
-                                Action("信任并免扫码 30 天", small = true) { hub.grant(device, true, true) }
-                            Action("断开并取消信任", small = true, caution = true) { hub.revoke(device) }
+                        Column(Modifier.fillMaxWidth().glass(13.dp).padding(13.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Label(device.peer.name + "  ·  " + role, 15, bold = true, lines = 2, modifier = Modifier.weight(1f))
+                                Label(if (device.online) "在线" else "离线", 13, if (device.online) Accent else Muted)
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                if (!device.manager) Action("允许管理", small = true) { hub.grant(device, true) }
+                                if (device.manager) Action("改为访客", small = true) { hub.grant(device, false) }
+                                if (!device.trusted && device.peer.device.isNotEmpty())
+                                    Action("信任并免扫码 30 天", small = true) { hub.grant(device, true, true) }
+                                Action("断开并取消信任", small = true, caution = true) { hub.revoke(device) }
+                            }
                         }
                     }
                 }
@@ -147,32 +243,26 @@ internal fun RemotePanel(hub: RemoteHub) {
             }
             Action("完成", modifier = Modifier.focusRequester(first), onClick = hub::dismiss)
         } else {
-            val controls: @Composable () -> Unit = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Label("同一网络扫码，浏览器直接点播", 17, bold = true, lines = 2)
-                    Label("已连接过的手机可打开收藏的网址", 14, Secondary, lines = 2)
-                    Label(hub.address + "/", 15, Accent)
-                    Label("访客可找片和控制播放，管理片库和设置需在这里授权。连接使用明文，请只在可信局域网开启。", 14, Secondary, lines = 4)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Action("管理手机 · " + hub.devices.count { it.online }, modifier = Modifier.focusRequester(first),
-                            small = true) { managing = true }
-                        Action("关闭服务", small = true, caution = true) { hub.setServiceEnabled(false) }
-                        Action("收起", small = true, onClick = hub::dismiss)
-                    }
-                }
-            }
             if (layout.narrow && !layout.short || layout.portrait) {
-                Column(Modifier.fillMaxWidth().weight(1f, false), horizontalAlignment = Alignment.CenterHorizontally,
+                Column(Modifier.fillMaxWidth().weight(1f, false).verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     PairingCode(hub)
-                    controls()
+                    PairingInfo(hub.address)
                 }
             } else {
                 Row(Modifier.fillMaxWidth().weight(1f, false), horizontalArrangement = Arrangement.spacedBy(22.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     PairingCode(hub)
-                    controls()
+                    PairingInfo(hub.address, Modifier.weight(1f).verticalScroll(rememberScrollState()))
                 }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                fun slot(weight: Float) = if (layout.portrait) Modifier.weight(weight) else Modifier
+                Action("管理手机 · " + hub.devices.count { it.online }, modifier = slot(1.35f).focusRequester(first),
+                    primary = true, small = true) { managing = true }
+                Action("收起", modifier = slot(.8f), small = true, onClick = hub::dismiss)
+                Action("关闭服务", modifier = slot(1.1f), small = true, caution = true) { hub.setServiceEnabled(false) }
             }
         }
     }

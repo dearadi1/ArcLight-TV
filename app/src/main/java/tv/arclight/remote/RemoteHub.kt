@@ -62,8 +62,10 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     var keys: ((String) -> Unit)? = null
     var input: ((String) -> Unit)? = null
 
-    var panel by mutableStateOf(false)
-        private set
+    // One ticket at a time. Only the explicit dialog blocks remote navigation.
+    private enum class Pairing { CLOSED, PANEL, PAUSE }
+    private var pairing by mutableStateOf(Pairing.CLOSED)
+    val panel get() = pairing == Pairing.PANEL
     var enabled by mutableStateOf(false)
         private set
     var address by mutableStateOf("")
@@ -104,18 +106,27 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     }
 
     fun open() {
-        panel = true
+        pairing = Pairing.PANEL
         if (!enabled) return
         if (address.isNotEmpty()) renew() else if (run == null) start()
     }
 
+    fun pauseCode(visible: Boolean) {
+        // The dialog may have taken over between composition and disposal of the corner code.
+        if (panel) return
+        if (visible && enabled && address.isNotEmpty()) {
+            pairing = Pairing.PAUSE
+            renew()
+        } else if (pairing == Pairing.PAUSE) dismiss()
+    }
+
     fun dismiss() {
-        panel = false
+        pairing = Pairing.CLOSED
         access.hide()
         ticket = ""
     }
     fun renew() {
-        if (panel && address.isNotBlank()) {
+        if (pairing != Pairing.CLOSED && address.isNotBlank()) {
             ticket = access.issue()
             seconds = 120
         }
@@ -147,11 +158,13 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         }
         devices = peers.map { Device(it, it.manager, remembered(it), it.online) }
         if (ticket.isNotEmpty() && ticket != access.code) {
-            ticket = ""
-            if (access.deadline > 0L) {
-                dismiss()
-                peers.lastOrNull()?.let { vm.notify(it.name + " 已连接，可在「手机遥控」中管理") }
+            val scanned = access.deadline > 0L
+            when {
+                pairing == Pairing.PAUSE -> renew()
+                scanned -> dismiss()
+                else -> ticket = ""
             }
+            if (scanned) peers.lastOrNull()?.let { vm.notify(it.name + " 已连接，可在「手机遥控」中管理") }
         }
         seconds = ((access.deadline - SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0).toInt()
     }
@@ -199,6 +212,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
 
     private fun clear() {
         run = null
+        if (!panel) pairing = Pairing.CLOSED
         playNumber++
         access.clear()
         clients.values.forEach { it.second.scope.cancel() }

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.offline.Download
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import android.view.KeyEvent as NativeKey
 import tv.arclight.Page
 import tv.arclight.R
@@ -40,6 +41,26 @@ import java.time.format.DateTimeFormatter
 
 private val tabs = listOf(Page.HOME to Mark.HOME, Page.SEARCH to Mark.SEARCH, Page.LIBRARY to Mark.LIBRARY,
     Page.SAVED to Mark.SAVE, Page.SITES to Mark.SITES)
+
+private val Page.tabSlot get() = tabs.indexOfFirst { it.first == this }
+internal fun tabDirection(from: Page, to: Page): Int =
+    if (from.tabSlot < 0 || to.tabSlot < 0) 0 else to.tabSlot.compareTo(from.tabSlot)
+
+internal fun <T> tabSlide() = tween<T>(280, easing = FastOutSlowInEasing)
+
+@Composable
+internal fun browseTransition(page: Page, slidingTabs: Boolean): Transition<Page> {
+    val state = remember { MutableTransitionState(page) }
+    // Keep two adjacent edges on screen. If more tabs are tapped mid-slide, only the
+    // latest destination should enter after this pair settles.
+    LaunchedEffect(page, slidingTabs) {
+        if (slidingTabs && tabDirection(state.targetState, page) != 0) {
+            snapshotFlow { state.isIdle }.first { it }
+        }
+        state.targetState = page
+    }
+    return rememberTransition(state, label = "browse pages")
+}
 
 /** A shortcut operates on the current tab, even inside a download folder whose
  * regular Up key leads to its own controls. It never reopens the page. */
@@ -139,19 +160,22 @@ internal fun wallTime(): String {
 }
 
 @Composable
-internal fun Navigation(vm: Theater, items: List<SavedItem>, intro: LaunchIntro? = null) {
+internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<Page>, intro: LaunchIntro? = null) {
     val nav = LocalTabs.current
     val home = vm.page == Page.HOME
     val motion = LocalMotion.current
     val manager = LocalFocusManager.current
-    val current = tabs.indexOfFirst { it.first == vm.page }.coerceAtLeast(0)
-    val offset = animateFloatAsState(current.toFloat(),
-        animationSpec = if (motion) spring(.86f, 600f) else snap(), label = "active tab")
     val layout = LocalLayout.current
     if (layout.portrait) {
+        val offset = pages.animateFloat(transitionSpec = {
+            if (motion && tabDirection(initialState, targetState) != 0) tabSlide() else snap()
+        }, label = "phone tab position") { it.tabSlot.coerceAtLeast(0).toFloat() }
         PhoneNavigation(vm, items.any { it.state == Download.STATE_DOWNLOADING }, intro, offset)
         return
     }
+    val current = vm.page.tabSlot.coerceAtLeast(0)
+    val offset = animateFloatAsState(current.toFloat(),
+        animationSpec = if (motion) spring(.86f, 600f) else snap(), label = "active tab")
     val width = layout.tabWidth
     val room = 39.dp
     val phone = remember { FocusRequester() }
@@ -166,8 +190,9 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, intro: LaunchIntro?
                 Spacer(Modifier.width(12.dp))
             }
             if (showPhone) {
-                IconAction("手机遥控二维码", Mark.QR, Modifier.focusRequester(phone).focusProperties { left = nav.tab(vm.page) },
-                    primary = vm.remote.address.isNotBlank(), small = true, onClick = vm.remote::open)
+                // Android can query the outgoing focus tree after the player has become vm.page.
+                val returnTab = nav.tab(tabs[current].first)
+                RemoteQrAction(vm.remote, Modifier.focusRequester(phone).focusProperties { left = returnTab })
                 Spacer(Modifier.width(12.dp))
             }
             Label(wallTime(), 17, Ink, true, spacing = .45f)
@@ -234,8 +259,6 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, intro: LaunchIntro?
 private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntro?, offset: State<Float>) {
     val nav = LocalTabs.current
     val layout = LocalLayout.current
-    val motion = LocalMotion.current
-    val rich = LocalRichMotion.current
     val keyboard = LocalSoftwareKeyboardController.current
     // Extend the fades behind a camera cutout. Padding the entire overlay leaves a
     // hard horizontal seam exactly where the phone's status bar would end.
@@ -252,7 +275,7 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
                 Spacer(Modifier.width(10.dp))
             }
             if (vm.app.online && layout.headerQr) {
-                IconAction("手机遥控二维码", Mark.QR, primary = vm.remote.address.isNotBlank(), small = true, onClick = vm.remote::open)
+                RemoteQrAction(vm.remote)
                 Spacer(Modifier.width(10.dp))
             }
             Label(wallTime(), 16, Ink, true, spacing = .45f)
@@ -265,11 +288,9 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
             val shape = RoundedCornerShape(28.dp)
             Box(Modifier.widthIn(max = 470.dp).fillMaxWidth().height(66.dp)
                 .glass(30.dp, Color(0xEB0C111C), .8f).padding(5.dp)) {
-                // Move one fixed-size indicator. Its shape can spring without measuring all five tabs.
+                // Keep the indicator rigid even when moving across several tabs.
                 Box(Modifier.fillMaxWidth(1f / tabs.size).fillMaxHeight().graphicsLayer {
-                    val slot = offset.value
-                    translationX = size.width * slot
-                    if (rich) scaleX = 1f + .17f * kotlin.math.abs(slot - kotlin.math.round(slot))
+                    translationX = size.width * offset.value
                 }.background(Brush.verticalGradient(listOf(Ink, Color(0xFFD3E8FC))), shape)
                     .border(1.dp, Ink, shape))
                 Row(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
@@ -283,18 +304,15 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
                     }
                     true
                 }.focusGroup()) {
-                    tabs.forEach { (page, icon) ->
+                    tabs.forEachIndexed { index, (page, icon) ->
                         val active = vm.page == page
                         val source = remember { MutableInteractionSource() }
-                        val pressed by source.collectIsPressedAsState()
-                        val tint by animateColorAsState(if (active) OnLight else Secondary,
-                            if (motion) tween(145) else snap(), label = "phone tab")
-                        val scale = animateFloatAsState(when {
-                            !motion -> 1f
-                            pressed -> .88f
-                            active && rich -> 1.08f
-                            else -> 1f
-                        }, if (motion) spring(.62f, 525f) else snap(), label = "tab press")
+                        val tint by remember(offset, index) {
+                            derivedStateOf {
+                                val distance = kotlin.math.abs(offset.value - index)
+                                lerp(OnLight, Secondary, ((distance - .18f) / .55f).coerceIn(0f, 1f))
+                            }
+                        }
                         Column(Modifier.weight(1f).fillMaxHeight().focusRequester(nav.tab(page))
                             .onFocusChanged { nav.focusChanged(page, it.isFocused) }
                             .semantics { contentDescription = page.label; selected = active; role = Role.Tab }
@@ -310,9 +328,7 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
                                 }
                             }, horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-                            Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) {
-                                Symbol(icon, tint, 20.dp)
-                            }
+                            Symbol(icon, tint, 20.dp)
                             Label(page.label, 11, tint, active, modifier = Modifier.clearAndSetSemantics { })
                         }
                     }

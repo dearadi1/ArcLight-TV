@@ -1,6 +1,9 @@
 package tv.arclight.ui
 
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebView
@@ -40,12 +43,33 @@ class RemoteInstrumentedTest {
     private val http = OkHttpClient.Builder().readTimeout(12, TimeUnit.SECONDS).build()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun scan(link: String): String {
-        val qr = pairingImage(link)
+    private fun scan(link: String): String = decodeCode(pairingImage(link))
+
+    private fun decodeCode(qr: Bitmap): String {
         val pixels = IntArray(qr.width * qr.height)
         qr.getPixels(pixels, 0, qr.width, 0, 0, qr.width, qr.height)
         val image = RGBLuminanceSource(qr.width, qr.height, pixels)
         return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(image))).text
+    }
+
+    private fun boundsOf(description: String): Rect? {
+        fun find(node: AccessibilityNodeInfo): Rect? {
+            if (node.contentDescription?.toString() == description) return Rect().also(node::getBoundsInScreen)
+            for (i in 0 until node.childCount) node.getChild(i)?.let { find(it) }?.let { return it }
+            return null
+        }
+        return instrumentation.uiAutomation.activeRoot()?.let(::find)
+    }
+
+    private fun visibleCode(expectedCode: String, description: String = "手机遥控连接码"): Boolean {
+        val bounds = boundsOf(description) ?: return false
+        val screen = instrumentation.uiAutomation.takeScreenshot() ?: return false
+        try {
+            if (bounds.isEmpty || !Rect(0, 0, screen.width, screen.height).contains(bounds)) return false
+            val qr = Bitmap.createBitmap(screen, bounds.left, bounds.top, bounds.width(), bounds.height())
+            return try { decodeCode(qr) == expectedCode } catch (_: com.google.zxing.ReaderException) { false }
+            finally { qr.recycle() }
+        } finally { screen.recycle() }
     }
 
     private inner class Phone(val address: String, ticket: String, session: String = "", val proof: String = secret()) :
@@ -177,6 +201,87 @@ class RemoteInstrumentedTest {
         ActivityScenario.launch(MainActivity::class.java).use { Endpoint(it).use(test) }
     }
 
+    @Test fun pauseCodeRefreshesAfterScanAndDisappearsOnResumeWithoutDisconnecting() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("arcFixtures") == "true" && args.getString("arcLoopback") != "true")
+        withEndpoint {
+            val corner = "暂停扫码遥控"
+            fun key(code: Int) = instrumentation.sendKeyDownUpSync(code)
+            fun nextCode(old: String = ""): String {
+                await("decodable pause code") {
+                    val code = hub.ticket
+                    code.isNotEmpty() && code != old && !hub.panel && visibleCode(address + "/#" + code, corner)
+                }
+                return hub.ticket
+            }
+            fun hidden() = await("pause code withdrawn") {
+                !hub.panel && hub.ticket.isEmpty() && hub.access.code.isEmpty() && boundsOf(corner) == null
+            }
+            activity.onActivity { hub.setServiceEnabled(true) }
+            await("service ready") { hub.address.isNotBlank() }
+            activity.onActivity { vm.sample() }
+            await("opening timeline") { boundsOf("播放进度") != null }
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            await("playing") { boundsOf("暂停") != null }
+            hidden()
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            val first = nextCode()
+            await("above controls") {
+                val progress = boundsOf("播放进度") ?: return@await false
+                val qr = boundsOf(corner) ?: return@await false
+                qr.bottom < progress.top && qr.left > progress.centerX()
+            }
+            key(KeyEvent.KEYCODE_BACK)
+            await("compact pause") {
+                val progress = boundsOf("暂停进度") ?: return@await false
+                val qr = boundsOf(corner) ?: return@await false
+                val pause = boundsOf("已暂停") ?: return@await false
+                // Immersive mode can clip the thin progress line out of the accessibility tree's visible bounds.
+                val bottom = if (progress.isEmpty) pause.centerY() * 2 else progress.top
+                qr.bottom < bottom && qr.centerY() > pause.centerY() && qr.left > pause.centerX() &&
+                    !Rect.intersects(qr, pause)
+            }
+            assertEquals(first, hub.ticket)
+            Phone(address, first).use { phone ->
+                val player = phone.state("connected while paused") {
+                    !it.getBoolean("panel") && !it.getBoolean("manager") && !it.getJSONObject("player").getBoolean("playing")
+                }.getJSONObject("player")
+                val pid = player.getString("pid")
+                val afterScan = nextCode(first)
+                activity.onActivity { assertNull(hub.access.enter(first, "", secret(), "Android")) }
+                // Simulate the same deadline reset that RemoteAccess.expire performs after two minutes.
+                activity.onActivity { hub.access.hide() }
+                val refreshed = nextCode(afterScan)
+                phone.request("resume", "pid" to pid)
+                hidden()
+                activity.onActivity { assertNull(hub.access.enter(refreshed, "", secret(), "Android")) }
+                phone.request("pause", "pid" to pid)
+                nextCode(refreshed)
+                activity.onActivity { hub.open() }
+                await("manual dialog owns the code") {
+                    hub.panel && boundsOf(corner) == null && visibleCode(address + "/#" + hub.ticket)
+                }
+                val manual = hub.ticket
+                key(KeyEvent.KEYCODE_BACK)
+                nextCode(manual)
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+                hidden()
+                assertTrue(phone.request("sync").getJSONObject("player").getBoolean("playing"))
+                phone.request("pause", "pid" to pid)
+                nextCode()
+                activity.onActivity { hub.setServiceEnabled(false) }
+                await("remote disabled") { !hub.enabled && hub.address.isEmpty() }
+                hidden()
+                await("still paused with remote off") { boundsOf("已暂停") != null }
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+                await("playing with remote off") { boundsOf("已暂停") == null }
+                key(KeyEvent.KEYCODE_DPAD_CENTER)
+                await("paused with remote off") { boundsOf("已暂停") != null }
+                hidden()
+            }
+        }
+    }
+
     @Test fun projectorSwitchesAreIndependentAndOnlyTheQrActionShowsACode() = runBlocking<Unit> {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("arcFixtures") == "true" && args.getString("arcLoopback") != "true")
@@ -209,6 +314,7 @@ class RemoteInstrumentedTest {
                 await("both sources") { vm.settings.active.size == 2 }
                 click("手机遥控二维码")
                 await("code") { hub.panel && hub.ticket.isNotEmpty() }
+                await("decode the QR displayed on the device") { visibleCode(hub.address + "/#" + hub.ticket) }
                 click("收起")
                 await("hidden") { !hub.panel && hub.ticket.isEmpty() && hub.address.isNotEmpty() }
                 activity.moveToState(Lifecycle.State.CREATED)

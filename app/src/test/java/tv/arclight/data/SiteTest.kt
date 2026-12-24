@@ -6,6 +6,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -48,6 +49,31 @@ class SiteTest {
         assertEquals("1", url.queryParameter("pg"))
         assertEquals("id+2", site.queryUrl(id = "id+2").queryParameter("ids"))
         assertNull(site.queryUrl(id = "a").queryParameter("wd"))
+    }
+
+    @Test fun exportedFileImportsAllSitesInOrderWithoutLocalSettings() {
+        val sites = SiteParser.preview(sample).sites.mapIndexed { i, site ->
+            if (i == 0) site.copy(enabled = false, searchable = false, changeable = false) else site
+        }
+        val settings = Settings(sites, allowHttp = true, canUndo = true, automatic = false,
+            reducedMotion = true, wallpaper = Wallpaper.DEVICE, wallpaperFile = "private.jpg", phoneRemote = true)
+        val bytes = settings.exportSites()
+        val raw = bytes.inputStream().use { it.readBounded() }
+        assertEquals(setOf("sites"), JSONObject(raw).keys().asSequence().toSet())
+        val preview = SiteParser.preview(raw)
+        assertEquals(Preview(sites), preview)
+        assertEquals(1, preview.plainCount)
+        assertEquals(listOf(sites.first()), preview.accepted(false))
+        assertEquals(sites, preview.accepted(true))
+        assertTrue(Settings(preview.sites).active.isEmpty())
+        assertArrayEquals(bytes, Settings(sites).exportSites())
+    }
+
+    @Test fun emptyAndOversizedExportsCannotProduceUnusableFiles() {
+        assertThrows(IllegalArgumentException::class.java) { Settings().exportSites() }
+        val headers = (1..32).associate { "X-$it" to "x".repeat(4096) }
+        val sites = (1..16).map { Site("s$it", "片源 $it", "https://site.invalid/$it".toHttpUrl(), headers) }
+        assertThrows(IllegalArgumentException::class.java) { Settings(sites).exportSites() }
     }
 
     @Test fun flagsAndPerSourceDisableAreRespected() {

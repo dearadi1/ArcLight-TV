@@ -87,9 +87,18 @@ data class Settings(
     val phoneRemote: Boolean = false,
 ) {
     val active get() = sites.filter { it.enabled && (allowHttp || it.api.isHttps) }
-    fun serialize(): String = JSONObject()
+    private fun sourceList() = JSONObject()
         .put("sites", JSONArray().apply { sites.forEach { put(it.json()) } })
-        .put("http", allowHttp).toString()
+
+    fun serialize(): String = sourceList().put("http", allowHttp).toString()
+
+    // Only the configured sites travel. The receiving device must grant HTTP access itself.
+    internal fun exportSites(): ByteArray {
+        require(sites.isNotEmpty())
+        val bytes = sourceList().toString().toByteArray(Charsets.UTF_8)
+        require(bytes.size <= CONFIG_LIMIT)
+        return bytes
+    }
 }
 
 object SiteParser {

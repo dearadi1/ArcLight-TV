@@ -2,6 +2,7 @@ package tv.arclight
 
 import android.app.Application
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -118,6 +119,8 @@ class Theater(application: Application) : AndroidViewModel(application) {
     private val misses = mutableMapOf<String, Long>()
     var preview by mutableStateOf<Preview?>(null)
         private set
+    internal var siteExport by mutableStateOf<SiteFile?>(null)
+        private set
     var busy by mutableStateOf(false)
         private set
     var queueText by mutableStateOf("")
@@ -208,6 +211,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
         screenJob?.cancel()
         busy = false
         preview = null
+        siteExport = null
         if (section == Page.SAVED && page != Page.PLAYER) {
             downloadFolder = null
             focusedFolder = ""
@@ -236,6 +240,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
     fun back() {
         when {
             busy -> { screenJob?.cancel(); busy = false }
+            siteExport != null -> siteExport = null
             preview != null -> preview = null
             page == Page.PLAYER -> leavePlayer()
             page == Page.DETAIL -> open(beforeDetail)
@@ -277,13 +282,14 @@ class Theater(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewFile(uri: Uri? = null) = operation("无法读取配置，请检查文件和 sites 数组") {
-        preview = withContext(Dispatchers.IO) {
+        val file = withContext(Dispatchers.IO) {
             val input = if (uri != null) app.contentResolver.openInputStream(uri)
                 else if (BuildConfig.DEBUG) staged.inputStream() else null
             val result = SiteParser.preview(requireNotNull(input).use { it.readBounded() })
             if (uri == null && BuildConfig.DEBUG) staged.delete()
             result
         }
+        if (file.sites.isEmpty()) notify("文件中没有可导入的片源") else preview = file
     }
 
     fun previewLink(url: String, plain: Boolean) = operation("读取失败，请检查地址、网络或明文选项") {
@@ -317,20 +323,35 @@ class Theater(application: Application) : AndroidViewModel(application) {
             app.sources.replace(data, plain)
             clearSearch()
             preview = null
-            notify("已导入 ${data.accepted(plain).size} 个片源，可在片源页撤销")
+            notify("已导入 ${data.accepted(plain).size} 个片源")
         }
     }
 
-    fun undo() = operation("无法撤销导入") {
-        app.sources.undo()
-        clearSearch()
-        notify("已恢复上次导入前的配置")
+    internal fun prepareSiteExport() = operation("无法导出片源，配置文件不能超过 2 MB") {
+        val snapshot = settings
+        if (snapshot.sites.isEmpty()) return@operation notify("还没有可导出的片源")
+        siteExport = withContext(Dispatchers.Default) { SiteFile(snapshot) }
+    }
+
+    internal fun saveSiteFile(file: SiteFile, destination: Uri?) {
+        siteExport = null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (destination != null) file.write(app.contentResolver, destination)
+                    else if (Build.VERSION.SDK_INT >= 29) file.saveInDownloads(app.contentResolver)
+                    else error("No document picker")
+                }
+                notify(if (destination == null) "已保存到下载目录 · ${file.name}" else "已导出 ${file.count} 个片源")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { notify("保存失败，请检查存储空间或改用分享文件") }
+        }
     }
 
     fun forgetSites() = operation("清除失败") {
         app.sources.clear()
         clearSearch()
-        notify("已清除片源和上次导入的备份")
+        notify("已清除片源")
     }
 
     fun toggle(site: Site) = operation("设置未保存") {
@@ -468,6 +489,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
         screenJob?.cancel()
         busy = false
         preview = null
+        siteExport = null
         if (page == Page.DETAIL || page == Page.PLAYER && beforePlayer == Page.DETAIL && interruptedDetail == null)
             interruptedDetail = detail
         show(intent)

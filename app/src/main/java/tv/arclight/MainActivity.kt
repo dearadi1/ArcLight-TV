@@ -27,6 +27,7 @@ import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import tv.arclight.data.Choice
+import tv.arclight.data.incomingSiteFile
 import tv.arclight.download.Quality
 import tv.arclight.ui.*
 
@@ -65,15 +67,14 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
-        val downloads = intent.getBooleanExtra("downloads", false)
-        if (downloads) theater.open(Page.SAVED)
+        if (savedInstanceState == null) handleIntent(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 theater.sources.filterNotNull().map { it.phoneRemote }.distinctUntilChanged()
                     .collect { theater.remote.configure(it) }
             }
         }
-        launch.active = savedInstanceState == null && !downloads && if (Build.VERSION.SDK_INT >= 26)
+        launch.active = savedInstanceState == null && theater.page == Page.HOME && if (Build.VERSION.SDK_INT >= 26)
             ValueAnimator.areAnimatorsEnabled() else android.provider.Settings.Global.getFloat(
                 contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         setContent { MaterialTheme { TheaterScreen(theater, launch, onExit = ::finish) } }
@@ -100,7 +101,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         launch.active = false
-        if (intent.getBooleanExtra("downloads", false)) theater.open(Page.SAVED)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent) {
+        val document = intent.incomingSiteFile()
+        if (document != null) {
+            theater.open(Page.SITES)
+            theater.previewFile(document)
+        } else if (intent.getBooleanExtra("downloads", false)) theater.open(Page.SAVED)
     }
 }
 
@@ -201,13 +210,17 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                     settings == null -> if (intro == null) Wordmark(Modifier.align(Alignment.Center))
                     vm.page == Page.PLAYER -> vm.viewing?.let { PlayerPage(vm, it) }
                     else -> {
-                        AnimatedContent(vm.page, Modifier.fillMaxSize(), transitionSpec = {
+                        val pages = browseTransition(vm.page, layout.portrait && motion)
+                        pages.AnimatedContent(Modifier.fillMaxSize().clipToBounds(), transitionSpec = {
+                            val direction = tabDirection(initialState, targetState)
                             if (!motion) EnterTransition.None.togetherWith(ExitTransition.None)
-                            else if (richMotion && layout.portrait) {
-                                val detail = targetState == Page.DETAIL || initialState == Page.DETAIL
-                                val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                                val slide = if (detail) slideInVertically(tween(375, easing = LinearOutSlowInEasing)) { direction * it / 9 }
-                                    else slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { direction * it / 6 }
+                            else if (layout.portrait && direction != 0) {
+                                // Both edges move by the same distance on the dock's animation clock.
+                                (slideInHorizontally(tabSlide()) { direction * it } togetherWith
+                                    slideOutHorizontally(tabSlide()) { -direction * it }).using(null)
+                            } else if (richMotion && layout.portrait) {
+                                val sign = if (targetState == Page.DETAIL) 1 else -1
+                                val slide = slideInVertically(tween(375, easing = LinearOutSlowInEasing)) { sign * it / 9 }
                                 (fadeIn(tween(215, 35)) + slide + scaleIn(tween(350), initialScale = .965f))
                                     .togetherWith(fadeOut(tween(155)) + scaleOut(tween(210), targetScale = 1.035f))
                             } else if (targetState == Page.DETAIL || initialState == Page.DETAIL) {
@@ -221,7 +234,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                                 (fadeIn(tween(210, 40)) + slideInHorizontally(tween(290, easing = LinearOutSlowInEasing)) { sign * it / 32 })
                                     .togetherWith(fadeOut(tween(135)) + slideOutHorizontally(tween(200)) { -sign * it / 46 })
                             }
-                        }, label = "browse pages") { section ->
+                        }) { section ->
                             val front = section == vm.page
                             CompositionLocalProvider(LocalFront provides front,
                                 LocalAutoFocus provides tabs.shouldEnterContent(section)) {
@@ -246,7 +259,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                                 }
                             }
                         }
-                        if (vm.page != Page.DETAIL) Navigation(vm, downloads, intro)
+                        if (vm.page != Page.DETAIL) Navigation(vm, downloads, pages, intro)
                     }
                 }
                 var working by remember { mutableStateOf(false) }

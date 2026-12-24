@@ -164,15 +164,13 @@ private fun SceneThumbnail(item: Wallpaper, modifier: Modifier) {
 @Composable
 internal fun WallpaperSetting(wallpaper: Wallpaper, open: () -> Unit) {
     val scene = scenes.getValue(wallpaper)
-    Tile(Modifier.fillMaxWidth(), 13.dp, Color(0xFF222329), Ink, outline = false, zoom = 1.025f,
-        click = open) { focused ->
-        val color = if (focused) OnLight else Ink
+    SettingTile(Modifier, open) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Label("默认背景", 15, color, true, modifier = Modifier.weight(1f))
+            Label("默认背景", 15, Ink, true, modifier = Modifier.weight(1f))
             SceneThumbnail(wallpaper, Modifier.size(52.dp, 29.dp).clip(RoundedCornerShape(5.dp)))
-            Label(if (wallpaper == Wallpaper.DEVICE) "设备图片" else scene.name, 13, if (focused) OnLight else Secondary)
-            Symbol(Mark.CHEVRON, color, 14.dp)
+            Label(if (wallpaper == Wallpaper.DEVICE) "设备图片" else scene.name, 13, Secondary)
+            Symbol(Mark.CHEVRON, Ink, 14.dp)
         }
     }
 }

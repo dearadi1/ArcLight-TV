@@ -61,14 +61,17 @@ fun Downloads(vm: Theater, items: List<SavedItem>) {
     LaunchedEffect(openKey, selected == null) {
         if (openKey != null && selected == null) vm.leaveFolder()
     }
+    // The phone dock already translates the entire downloads page on first entry.
+    var entered by remember { mutableStateOf(false) }
     key(selected?.key) {
         val body = remember { FocusRequester() }
         val header = remember { FocusRequester() }
         val toggle = remember { FocusRequester() }
         val lastRow = remember { mutableStateOf<FocusRequester?>(null) }
-        val enter = remember { Animatable(if (motion) 0f else 1f) }
+        val enter = remember { Animatable(if (motion && (entered || !layout.portrait)) 0f else 1f) }
         LaunchedEffect(motion) {
-            if (motion) enter.animateTo(1f, tween(195, easing = LinearOutSlowInEasing))
+            entered = true
+            if (motion && enter.value < 1f) enter.animateTo(1f, tween(195, easing = LinearOutSlowInEasing))
             else enter.snapTo(1f)
         }
         Column(Modifier.fillMaxSize().graphicsLayer {
@@ -252,7 +255,7 @@ private fun EpisodeList(
                             requestedFocusDirection == FocusDirection.Down)) primary.requestFocus()
                 }
             }
-                .focusGroup().glass(17.dp, Color(0x9C11121B), .61f).padding(horizontal = 13.dp, vertical = 13.dp)
+                .focusGroup().glass(17.dp).padding(horizontal = 13.dp, vertical = 13.dp)
             val description: @Composable (Modifier) -> Unit = { placement ->
                 Column(placement, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Label(item.meta.label, 17, bold = true)
