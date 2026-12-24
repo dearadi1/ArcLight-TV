@@ -63,8 +63,8 @@ fun Search(vm: Theater, settings: Settings) {
         return
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(13.dp), verticalAlignment = Alignment.CenterVertically) {
-            EntryField(vm.query, "搜索电影和剧集", { vm.query = it },
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (layout.narrow) 6.dp else 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            EntryField(vm.query, if (layout.narrow) "输入片名" else "搜索电影和剧集", { vm.query = it },
                 Modifier.weight(1f).upToTabs().focusRequester(box).focusAt(focus, selected < 0)) {
                 vm.find()
             }
@@ -74,39 +74,22 @@ fun Search(vm: Theater, settings: Settings) {
                 box.requestFocus()
             }
             if (sources.isNotEmpty()) Action(sources.find { it.siteKey == filter }?.siteName ?: "全部片源", Mark.TUNE,
-                modifier = Modifier.widthIn(max = 183.dp).upToTabs(), iconOnly = layout.narrow) { listOpen = true }
+                modifier = Modifier.widthIn(max = 183.dp).upToTabs(), chosen = filter.isNotBlank(),
+                keepLabel = !layout.narrow, iconOnly = layout.narrow) { listOpen = true }
         }
         if (state.query.isBlank()) {
-            val hot = vm.chartRows.firstOrNull { it.chart == Chart.MOVIES } ?: vm.chartRows.firstOrNull()
-            if (hot != null) {
-                Label(hot.chart.label, 21, bold = true, modifier = Modifier.padding(top = 25.dp, bottom = 9.dp))
-                val grid = rememberLazyGridState()
-                OnJumpToTop { grid.requestScrollToItem(0) }
-                LazyVerticalGrid(GridCells.Fixed(layout.suggestions), Modifier.fillMaxSize(), state = grid, contentPadding = PaddingValues(5.dp, 7.dp, 5.dp, 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(15.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                    items(hot.items, key = { it.id }) { entry ->
-                        Tile(Modifier.fillMaxWidth().height(61.dp), radius = 13.dp,
-                            color = GlassCardFill, focusColor = GlassCardFocus.copy(alpha = .84f),
-                            zoom = 1.04f, reflective = true, click = { vm.explore(entry) }) { focused ->
-                            HighlightFilm(vm.artworkFor(entry), focused, entry)
-                            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Label(entry.title, 16, Ink, true, lines = 2, modifier = Modifier.weight(1f))
-                                if (entry.score.isNotEmpty()) Label(entry.score, 15, Star, true)
-                            }
-                        }
-                    }
-                }
-            }
+            SearchCharts(vm.chartRows, vm.chartLoading, siteCount, vm::artworkFor, vm::explore)
         } else {
-            Row(Modifier.height(57.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("“${state.query}”", 19, bold = true, modifier = Modifier.widthIn(max = 386.dp))
-                Spacer(Modifier.weight(1f))
-                sources.firstOrNull { it.siteKey == filter }?.let { Label(it.siteName, 14, Secondary) }
+            Row(Modifier.height(if (layout.short) 40.dp else 57.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val activeSource = sources.find { it.siteKey == filter }
+                val heading = if (layout.narrow && activeSource != null) activeSource.siteName else "“${state.query}”"
+                Label(heading, if (layout.narrow) 16 else 19, bold = true, modifier = Modifier.weight(1f))
                 if (state.running) {
-                    Progress(state.complete.toFloat() / state.expected, Modifier.width(64.dp).height(3.dp))
-                    Spacer(Modifier.width(11.dp))
+                    Label("${state.complete} / ${state.expected} 个片源", 13, Secondary)
+                    Progress(state.complete.toFloat() / state.expected, Modifier.width(54.dp).height(3.dp), Accent)
                 }
+                Chip("${results.size} 条", Accent)
             }
             when {
                 results.isEmpty() && state.running -> EmptyPage(Mark.SEARCH, "正在搜索", "")

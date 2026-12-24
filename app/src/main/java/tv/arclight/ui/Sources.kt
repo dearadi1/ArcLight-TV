@@ -279,6 +279,10 @@ fun Sources(vm: Theater, settings: Settings) {
             Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Label("电视、投影、平板与手机点播播放器", 16, Accent, lines = 2)
+                Column(Modifier.fillMaxWidth().glass(12.dp, GlassCardFill).padding(horizontal = 14.dp, vertical = 9.dp)) {
+                    Label("联系作者", 13, Secondary)
+                    Label("dearadi134679@gmail.com", 16, bold = true, lines = 2)
+                }
                 Label("榜单和评分来自豆瓣电影。弧光会用选中的片名向猫眼查找高清图片。播放地址和进度不会随查图请求发送。", 15, Secondary, lines = 6)
                 Label("使用 AndroidX Media3、Compose for TV、Room、DataStore、OkHttp 和 Coil。仅播放或保存你有权使用的内容。配置、收藏和下载保存在这台设备。", 15, Secondary, lines = 8)
             }
