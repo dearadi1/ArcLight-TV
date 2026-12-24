@@ -9,8 +9,7 @@ import kotlin.math.min
 internal const val INTRO_HOME_MS = 900
 internal const val INTRO_MOVE_MS = 1080
 internal const val INTRO_TRAVEL_MS = 820
-internal const val INTRO_SETTLE_MS = 340
-internal const val INTRO_MS = INTRO_MOVE_MS + INTRO_TRAVEL_MS + INTRO_SETTLE_MS
+internal const val INTRO_MS = INTRO_MOVE_MS + INTRO_TRAVEL_MS
 private const val NANOS_PER_MS = 1_000_000L
 private const val SHUTTER_MS = 19f
 
@@ -49,17 +48,15 @@ internal class LaunchPath(screen: Size, target: Rect) {
 
     fun pose(time: Float): LaunchPose {
         if (time <= 0f) return LaunchPose()
-        if (time >= 1f) {
-            val veil = 1f - time.part(1f, 1f + INTRO_SETTLE_MS.toFloat() / INTRO_TRAVEL_MS)
-            return LaunchPose(offset, ratio, veil)
-        }
+        if (time >= 1f) return LaunchPose(offset, ratio, veil = 0f)
         val position = glide(time)
         // The derivative of glide is 30 t² (1-t)², peaking at 1.875.
         // Project a fixed exposure backwards so the blur doesn't depend on fps.
         val u = time * (1f - time)
         val speed = if (offset == Offset.Zero) 0f else 16f * u * u
         val trail = if (speed == 0f) Offset.Zero else offset * (-1.875f * speed * SHUTTER_MS / INTRO_TRAVEL_MS)
-        return LaunchPose(offset * position, 1f + (ratio - 1f) * position,
+        // Start once the mark is moving, then reveal the home layer on the same frame clock.
+        return LaunchPose(offset * position, 1f + (ratio - 1f) * position, veil = 1f - time.part(.2f, 1f),
             speed = speed, heading = heading, trail = trail)
     }
 }
@@ -84,11 +81,7 @@ internal class LaunchTimeline {
         if (!moving) {
             elapsed = (elapsed + step).coerceAtMost(INTRO_MOVE_MS * NANOS_PER_MS)
         } else if (path != null) {
-            // Present the sharp mark first. Uploading the first screen of posters
-            // can be expensive on TVs and must not interrupt the moving glyphs.
-            val landing = (INTRO_MOVE_MS + INTRO_TRAVEL_MS) * NANOS_PER_MS
-            val limit = if (elapsed < landing) landing else INTRO_MS * NANOS_PER_MS
-            elapsed = (elapsed + step).coerceAtMost(limit)
+            elapsed = (elapsed + step).coerceAtMost(INTRO_MS * NANOS_PER_MS)
         }
     }
 }
