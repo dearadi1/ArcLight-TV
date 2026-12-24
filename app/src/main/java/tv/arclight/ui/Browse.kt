@@ -137,17 +137,15 @@ fun Search(vm: Theater, settings: Settings) {
 }
 
 @Composable
-private fun FilmCard(
-    film: Film, focus: FocusRequester? = null, tag: String = "", options: (() -> List<CardOption>)? = null, click: () -> Unit,
-) {
-    Tile(Modifier.fillMaxWidth().focusAt(focus), radius = 12.dp, zoom = 1.065f, options = options, click = click) { focused ->
+private fun FilmCard(film: Film, focus: FocusRequester?, click: () -> Unit) {
+    Tile(Modifier.fillMaxWidth().focusAt(focus), radius = 12.dp, zoom = 1.065f, click = click) { focused ->
         HighlightFilm(film, focused)
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(.715f)) {
                 Cover(film, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxWidth().height(56.dp).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE708111B)))))
-                Label(tag.ifBlank { film.note.ifBlank { film.category } }, 12, Ink, bold = true,
+                Label(film.note.ifBlank { film.category }, 12, Ink, bold = true,
                     modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 6.dp))
                 if (film.kind != "正片") {
                     Box(Modifier.padding(7.dp)) { Chip(film.kind, Warn) }
@@ -190,15 +188,17 @@ fun Collection(vm: Theater, marks: List<Bookmark>) {
             LazyVerticalGrid(GridCells.Fixed(layout.posters), state = grid, contentPadding = PaddingValues(6.dp, 8.dp, 6.dp, 30.dp),
                 verticalArrangement = Arrangement.spacedBy(15.dp), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
                 items(items, key = { it.key }) { m ->
-                    val tag = when {
-                        recent -> "${m.label}  ${if (m.isFinished()) "已看完" else duration(m.position)}"
-                        else -> "已收藏"
+                    val subject = remember(m) { m.chartSubject() }
+                    val watched = remember(subject, marks) { subject?.historyIn(marks) } ?: m
+                    val display = subject?.let { vm.artworkFor(it) }
+                        ?: remember(m, watched) { if (watched.poster.isNotBlank()) watched.film() else m.film() }
+                    PosterCard(m.title, watched, Modifier.fillMaxWidth().aspectRatio(.715f)
+                        .focusAt(focus, m.key == vm.restoredCollection),
+                        options = { vm.filmOptions(m.film(), subject, watched) },
+                        click = { vm.openCollection(m, watched, recent) }) { picture, focused ->
+                        HighlightFilm(display, focused, subject)
+                        Cover(display, picture, showTitle = false)
                     }
-                    val open = { vm.bookmark(m) }
-                    val film = m.film()
-                    val display = m.chartSubject()?.let { vm.artworkFor(it) } ?: film
-                    FilmCard(display, focus.takeIf { m.key == vm.restoredCollection }, tag,
-                        options = { vm.filmOptions(film, m.chartSubject(), m) }, click = open)
                 }
             }
         }

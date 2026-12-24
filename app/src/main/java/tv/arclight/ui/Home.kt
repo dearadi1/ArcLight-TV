@@ -48,7 +48,7 @@ private data class Pick(
     val offline: SavedItem? = null, val watchable: Boolean = true,
 ) {
     val title get() = subject?.title ?: mark?.title.orEmpty()
-    val resume get() = mark != null && mark.position > 0 && !mark.isFinished()
+    val resume get() = mark?.canResume() == true
     val description get() = mark?.let {
         listOfNotNull(it.year.takeIf(String::isNotBlank), it.siteName, it.label.takeIf(String::isNotBlank),
             when { resume -> "看到 ${duration(it.position)}"; it.isFinished() -> "已看完"; else -> null },
@@ -102,7 +102,7 @@ fun Home(vm: Theater, settings: Settings, library: List<Bookmark>, downloads: Li
         fun bookshelf(marks: List<Bookmark>, label: String) = marks.take(24).map { m ->
             Pick("$label${m.key}", subject = m.chartSubject(), mark = m, offline = saved(m), watchable = m.siteKey in sites)
         }
-        val viewing = library.filter { it.updated > 0 && it.position > 0 && !it.isFinished() &&
+        val viewing = library.filter { it.updated > 0 && it.canResume() &&
             (it.siteKey in sites || saved(it) != null) }
         val watching = viewing.mapTo(hashSetOf()) { it.key }
         val favorites = library.filter { it.favorite && it.key !in watching }
@@ -445,16 +445,8 @@ private fun HeroCard(
     pick: Pick, film: Film?, rank: Int, modifier: Modifier, options: () -> List<CardOption>, activate: () -> Unit,
 ) {
     val layout = LocalLayout.current
-    Tile(modifier.size(layout.cardWidth, layout.cardHeight), 10.dp, color = Panel, zoom = 1.065f,
-        cacheCard = true, options = options, click = activate) { focused ->
-        val motion = LocalMotion.current
-        val picture = if (!motion) Modifier.matchParentSize() else {
-            val travel = LocalTravel.current
-            val quick = remember(focused) { travel.rapid() }
-            val depth = animateFloatAsState(if (focused) 1.046f else 1f,
-                if (quick) snap() else spring(.82f, 245f), label = "art depth")
-            Modifier.matchParentSize().graphicsLayer { scaleX = depth.value; scaleY = depth.value }
-        }
+    PosterCard(pick.title, pick.mark, modifier.size(layout.cardWidth, layout.cardHeight),
+        options, activate, cacheCard = true) { picture, _ ->
         val mark = pick.mark
         val subject = pick.subject
         if (mark != null && (subject == null || mark.poster.isNotBlank())) Cover(mark.film(), picture, showTitle = false)
@@ -469,21 +461,9 @@ private fun HeroCard(
             }
             OriginalPoster(film?.poster.orEmpty(), picture, alignment = BiasAlignment(0f, -.1f))
         }
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent,
-            .55f to Color.Transparent, .91f to Color(0xD0000105), 1f to Color(0xEB000105))))
         if (!subject?.score.isNullOrBlank()) {
             Label(subject.score, 13, Star, true, modifier = Modifier.align(Alignment.TopEnd)
                 .padding(8.dp).clip(Pill).background(Color(0xBF0B0B10)).padding(horizontal = 7.dp, vertical = 2.dp))
-        }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
-            Label(pick.title, if (layout.smallCards || pick.title.length == 7) 13 else 14, Color.White, true, lines = if (mark == null) 2 else 1)
-            if (mark != null && mark.label.isNotBlank()) {
-                Label(listOf(mark.label, if (mark.isFinished()) "已看完" else duration(mark.position)).joinToString("  ·  "), 12, Secondary)
-                if (pick.resume && mark.duration > 0) {
-                    Spacer(Modifier.height(5.dp))
-                    Progress(mark.position.toFloat() / mark.duration, Modifier.height(3.dp))
-                }
-            }
         }
     }
 }

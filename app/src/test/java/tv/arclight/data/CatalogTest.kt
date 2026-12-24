@@ -71,4 +71,15 @@ class CatalogTest {
         assertEquals(0, row.positionFor(current))
         assertEquals(0, row.copy(position = 899_999).positionFor(restored))
     }
+
+    @Test fun chartFavoriteUsesLatestExactHistoryOnly() {
+        val subject = Subject("1234567", "山海 第一季", "", true, "2025")
+        val latest = Bookmark.from(story).copy(updated = 5, position = 50_000)
+        val older = Bookmark.from(other).copy(updated = 4, position = 15_000)
+        val unrelated = listOf(latest.copy(year = "2024"), latest.copy(title = "山海 第二季"),
+            latest.copy(category = "电影解说"), latest.copy(updated = 0), latest.copy(year = ""))
+        assertNull(subject.historyIn(unrelated))
+        assertNull(subject.copy(year = "").historyIn(listOf(latest, latest.copy(year = ""))))
+        assertEquals(latest, subject.historyIn(unrelated + latest + older))
+    }
 }

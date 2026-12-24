@@ -395,8 +395,16 @@ class Theater(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openCollection(item: Bookmark, history: Bookmark, recent: Boolean) {
+        historyTab = recent
+        restoredCollection = item.key
+        // A chart favorite can still be matched again if its previous provider is unavailable.
+        val resume = history.canResume() && (item.key == history.key ||
+            settings.active.any { it.key == history.siteKey } || offline.entries.value.playbackCopy(history) != null)
+        bookmark(if (resume) history else item, resume)
+    }
+
     fun bookmark(mark: Bookmark, resume: Boolean = false) {
-        if (page == Page.LIBRARY) restoredCollection = mark.key
         mark.chartSubject()?.let { explore(it); return }
         operation("无法读取影片，请检查原片源或下载内容") {
             val entries = offline.snapshot()
