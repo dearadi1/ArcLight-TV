@@ -40,7 +40,6 @@ internal data class WindowLayout(val width: Dp, val height: Dp) {
     // 268 dp transport centred between a 161 dp group on each side, plus a focus gap.
     val splitControls = contentWidth < 612.dp
     val posters = ((contentWidth.value + 4) / 140).toInt().coerceIn(1, 10)
-    val suggestions = (contentWidth.value / 245).toInt().coerceIn(1, 5)
     val folders = (contentWidth.value / 340).toInt().coerceIn(1, 4)
     val smallCards = short || portrait && height < 600.dp
     val cardWidth = if (smallCards) 84.dp else 111.dp
