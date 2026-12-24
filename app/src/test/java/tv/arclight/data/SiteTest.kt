@@ -56,7 +56,8 @@ class SiteTest {
             if (i == 0) site.copy(enabled = false, searchable = false, changeable = false) else site
         }
         val settings = Settings(sites, allowHttp = true, canUndo = true, automatic = false,
-            reducedMotion = true, wallpaper = Wallpaper.DEVICE, wallpaperFile = "private.jpg", phoneRemote = true)
+            reducedMotion = true, wallpaper = Wallpaper.DEVICE, wallpaperFile = "private.jpg", phoneRemote = true,
+            wallpaperFiles = listOf("private.jpg", "second.jpg"))
         val bytes = settings.exportSites()
         val raw = bytes.inputStream().use { it.readBounded() }
         assertEquals(setOf("sites"), JSONObject(raw).keys().asSequence().toSet())

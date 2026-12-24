@@ -26,6 +26,7 @@ const paths={
   check:'M4 12l5 5L20 6',close:'M6 6l12 12 M18 6 6 18',
   pic:'M3 4h18v16H3Z M3 17l5-5 4 4 3-3 6 6 M17 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0',
   import:'M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5',
+  export:'M12 15V3 M7 8l5-5 5 5 M4 15v5h16v-5',
   copy:'M8 8h13v13H8Z M4 16H3V3h13v1',
   file:'M5 3h9l5 5v13H5Z M13 3v6h6 M9 14h6 M9 17h4',
   lock:'M5 10h14v11H5Z M8 10V7a4 4 0 0 1 8 0v3 M12 15v2',
@@ -70,8 +71,8 @@ const desc = t => `<p class="ar-desc">${esc(t)}</p>`
 const title = t => `<div class="ar-subtitle">${esc(t)}</div>`
 const picks = (html, kind = '') => `<div class="ar-picks ${kind}">${html}</div>`
 const list = html => `<div class="ar-list">${html}</div>`
-const line = (op, i, name, detail = '') => btn(op, name, icon(i,21) +
-    `<span class="ar-flex"><span class="ar-name">${esc(name)}</span>${detail ? `<span class="ar-meta">${esc(detail)}</span>` : ''}</span>` + icon('right',16))
+const line = (op, i, name, detail = '', attrs = '') => btn(op, name, icon(i,21) +
+    `<span class="ar-flex"><span class="ar-name">${esc(name)}</span>${detail ? `<span class="ar-meta">${esc(detail)}</span>` : ''}</span>` + icon('right',16),'',attrs)
 const foot = (op, label, cancel = '取消', danger = false) =>
     `<div class="ar-foot">${plain('close', cancel, 'ar-alt')}${plain(op, label, 'ar-primary' + (danger ? ' ar-danger' : ''))}</div>`
 const empty = (i, name, body, action = '') =>
@@ -108,6 +109,7 @@ function show(name, heading, content, forPlayer = false) {
 }
 function closeSheet() {
     if (!overlay) return
+    clearPhotos()
     overlay = ''
     sheetSerial++
     sheetPid = null
@@ -121,6 +123,7 @@ function closeSheet() {
 }
 function resetContent() {
     closeSheet()
+    clearExport()
     remote.cancelPending()
     clearCovers()
     items.clear()
@@ -172,6 +175,10 @@ function update(next) {
     }
     if (roleChange) return
     const p = next.player, before = old.player, m = next.manage
+    if (m && (m.gallery !== old.manage.gallery || m.photo !== old.manage.photo || m.wall !== old.manage.wall)) {
+        if (m.gallery !== old.manage.gallery) clearPhotos()
+        if (overlay === 'wall') loadPhotos().catch(failed)
+    }
     if (overlay === 'setting' && setting && m[setting.op] !== setting.current) {
         const { op, saving } = setting
         closeSheet()
@@ -219,7 +226,7 @@ function navigate(index) {
     watchCovers()
 }
 
-// The TV resolves image IDs. A phone never receives a provider URL, header or media stream.
+// The TV resolves image IDs. Thumbnails contain neither source URLs nor provider headers.
 const covers = new Map(), inFlight = new Set(), queued = new Set()
 let coverEpoch = 0
 const pendingCover = 'img[data-cover]:not([src])'
@@ -270,9 +277,12 @@ function loadCovers() {
 }
 async function getCover(id, epoch) {
     let data
-    try { data = await sendFile('cover', null, id) } catch { /* Leave the placeholder on failure. */ }
+    const photo = id.startsWith('photo:'), version = photoEpoch
+    try { data = photo ? await sendFile('photo', null, id.slice(6)) : await sendFile('cover', null, id) }
+    catch { /* Leave the placeholder on failure. */ }
     if (epoch !== coverEpoch) return
     inFlight.delete(id)
+    if (photo && version !== photoEpoch) return loadCovers()
     if (data) {
         covers.set(id, URL.createObjectURL(data))
         if (covers.size > 80) {
@@ -653,10 +663,36 @@ async function confirmPreference() {
         throw e
     }
 }
+let exportUrl
+function clearExport() {
+    if (exportUrl) URL.revokeObjectURL(exportUrl)
+    exportUrl = null
+}
+async function exportSites() {
+    if (!state.manage?.configured) return
+    const blob = await sendFile('export')
+    if (!state?.manage) return
+    const link = document.createElement('a')
+    const date = new Date()
+    const pad = n => String(n).padStart(2, '0')
+    const day = [date.getFullYear(), date.getMonth()+1, date.getDate()].map(pad).join('')
+    const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join('')
+    link.download = `弧光片源-${day}-${time}.json`
+    clearExport()
+    const url = exportUrl = link.href = URL.createObjectURL(blob)
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    // Safari can start reading the blob after the click handler returns.
+    setTimeout(() => { if (exportUrl === url) clearExport() }, 60000)
+    notice('已请求下载片源文件，请仅分享给可信的人')
+}
 function drawManagement() {
     const m = state.manage, p = state.player
     unchanged(page, `<div class="ar-headrow"><h2>管理</h2><span class="ar-light">更改将应用到投影</span></div>` +
         list(line('import','import','一键导入片源', `网址或配置文件 · ${state.sites} 个可搜索片源`) +
+            line('export','export','一键导出片源', m.configured ? `${m.configured} 个片源 · 文件含地址和请求头` : '暂无可导出的片源',
+                m.configured ? '' : 'disabled') +
             line('wall','pic','默认背景',walls[m.wall]) + line('keyboard','keys','手机键盘',m.typing ? '投影正在等待输入' : '替投影输入文字')) +
         title('播放与显示') + list(
             (p ? line('playerOptions','sliders','播放设置',p.title) + line('timer','moon','睡眠定时',remaining(m.timer)) +
@@ -698,22 +734,57 @@ async function readConfig(load) {
         if (serial === sheetSerial) { showImport(); failed(e) }
     }
 }
-function wallpaper() {
-    const active = state.manage.wall
-    const choices = Object.entries(walls).map(([id,name]) => {
-        const label = (id === active ? icon('check',16) : '') + name
-        if (id === 'device') return btn('imageFile','选择手机照片',icon('plus',18) + label,'custom',on(active === id))
-        return btn('theme:' + id,name,label,'',on(id === active) +
-            ` style="background-image:linear-gradient(0deg,#040914c9,transparent 80%),url('/theme/${id}')"`)
-    }).join('')
-    show('wall','默认背景',desc('先预览，保存后应用到投影浏览页。') +
-        `<div class="ar-walls">${choices}</div><input type="file" accept="image/*" id="picture" hidden>` +
-        desc('手机照片仅上传到投影，最大 32 MB。更换背景会移除原来的自选照片。'))
+let photoEpoch = 0, photos = [], editingPhotos = false
+function clearPhotos() {
+    photoEpoch++
+    photos = []
+    for (const [key,url] of covers) {
+        if (!key.startsWith('photo:')) continue
+        covers.delete(key)
+        URL.revokeObjectURL(url)
+    }
+    for (const img of queued) if (img.dataset.cover.startsWith('photo:')) queued.delete(img)
 }
-function picturePreview(id, url) {
-    show('image',walls[id],`<img class="ar-preview" alt="背景预览" src="${esc(url)}">` +
-        (id === 'device' ? desc('将图片原件发送到同一局域网的投影，请避免上传含隐私的照片。') : '') +
-        foot('saveImage:' + id,'应用到投影'))
+function wallpaper() {
+    editingPhotos = false
+    show('wall','默认背景',desc('点选后立即应用。照片保存在投影上，切换时会保留。') +
+        '<div id="gallery"></div><input type="file" accept="image/*" id="picture" hidden>' +
+        desc('每张照片最多 32 MB。仅上传到投影，其他管理者也可查看缩略图。'))
+    drawPhotos()
+    return loadPhotos()
+}
+async function loadPhotos() {
+    const serial = sheetSerial, version = photoEpoch
+    const data = await call('photos')
+    if (serial !== sheetSerial || version !== photoEpoch || overlay !== 'wall') return
+    photos = data.photos
+    if (!photos.length) editingPhotos = false
+    drawPhotos()
+}
+function drawPhotos() {
+    const { wall, photo } = state.manage
+    const choices = Object.entries(walls).filter(([id]) => id !== 'device').map(([id,name]) =>
+        btn('theme:' + id,name,(id === wall ? icon('check',16) : '') + name,'',on(id === wall) +
+            ` style="background-image:linear-gradient(0deg,#040914c9,transparent 80%),url('/theme/${id}')" `)).join('')
+    const saved = photos.map((id,i) => {
+        const label = '自选背景 ' + (i+1), current = photo === id
+        const name = editingPhotos ? '删除' + label : label
+        const badge = editingPhotos ? icon('trash',16) : current ? icon('check',16) : ''
+        return btn((editingPhotos ? 'removePhoto:' : 'selectPhoto:') + id, name,
+            `<img data-cover="photo:${esc(id)}" alt="" hidden><span>${badge}${label}</span>`,
+            'ar-photo' + (editingPhotos ? ' removing' : ''), on(current))
+    }).reverse().join('')
+    $('#gallery').innerHTML = `<div class="ar-walls">${choices}` +
+        btn('imageFile','选择手机照片',icon('plus',18) + '添加照片','custom') + '</div>' +
+        (photos.length ? '<div class="ar-headrow">' + title(editingPhotos ? '选择要删除的背景' : '我的背景 · ' + photos.length) +
+            plain('managePhotos',editingPhotos ? '完成' : '管理图片','ar-manage') + '</div>' +
+            `<div class="ar-walls">${saved}</div>` : '')
+    watchCovers()
+}
+function picturePreview(url) {
+    show('image','添加照片',`<img class="ar-preview" alt="背景预览" src="${esc(url)}">` +
+        desc('原图将保存在投影上，其他管理者可查看缩略图。请避免上传含隐私的照片。') +
+        foot('saveImage','保存并应用'))
 }
 function playerMenu() {
     const p = state.player
@@ -781,7 +852,7 @@ async function action(raw) {
             return show('disconnect','断开并忘记这台手机？',desc('如需稍后继续，直接关闭网页即可。断开会清除本机连接和信任，下次需要重新扫码。投影继续播放。') + foot('leave','断开并忘记','取消',true))
         case 'session':
             return show('session','弧光投影',desc(`${state.name} · ${m ? m.trusted ? '已信任' : '本次管理' : '访客'}`) +
-                desc(m ? '你可以遥控投影、编辑片库、导入片源和修改播放设置。可在投影的「管理手机」中撤销权限。' :
+                desc(m ? '你可以遥控投影、编辑片库、导入导出片源、管理背景和播放设置。可在投影的「管理手机」中撤销权限。' :
                     '可以找片、点播和控制播放。要编辑片库、使用方向键或管理设置，请在投影打开「手机遥控 → 管理手机」，选择本机的「允许管理」。') +
                 title('下次打开') + (remote.saved() ?
                     desc('用同一浏览器收藏此页，或重新打开下方地址。' + (m?.trusted ?
@@ -916,14 +987,23 @@ async function action(raw) {
             return readConfig(() => sendFile('config',json))
         }
         case 'configFile': return $('#config').click()
+        case 'export': return exportSites()
         case 'apply': return closeAfter(call('apply',{preview}),'导入完成')
         case 'undo': return show('undo','撤销上次导入？',desc('恢复导入前的片源并清空待播，当前收藏和历史将保留。') + foot('confirmUndo','恢复片源'))
         case 'confirmUndo': return closeAfter(call('undo'),'已恢复片源')
         case 'wall': return wallpaper()
-        case 'theme': return picturePreview(a,'/theme/' + a)
+        case 'theme': return call('wall',{wall:a})
+        case 'managePhotos':
+            editingPhotos = !editingPhotos
+            return drawPhotos()
+        case 'selectPhoto': return call(op,{photo:a})
+        case 'removePhoto':
+            return show('removePhoto','删除自选背景？',
+                desc((m.photo === a ? '当前背景会切回「放映厅」。' : '') + '只删除投影保存的副本，原图不受影响。') +
+                foot('deletePhoto:' + a,'删除','取消',true))
+        case 'deletePhoto': return closeAfter(call(op,{photo:a}),'已删除自选背景')
         case 'imageFile': return $('#picture').click()
-        case 'saveImage':
-            return closeAfter(a === 'device' ? sendFile('picture',file) : call('wall',{wall:a}),'已应用背景')
+        case 'saveImage': return closeAfter(sendFile('picture',file),'背景已保存并应用')
     }
 }
 let hold, repeated, holdButton
@@ -1016,7 +1096,7 @@ document.addEventListener('change', event => {
         if (image) {
             file = data
             previewUrl = URL.createObjectURL(file)
-            picturePreview('device',previewUrl)
+            picturePreview(previewUrl)
         } else readConfig(() => sendFile('config',data))
     }
 })

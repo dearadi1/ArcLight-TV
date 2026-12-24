@@ -6,13 +6,21 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -32,6 +40,7 @@ import coil3.size.Scale
 import tv.arclight.ArcLightApp
 import tv.arclight.R
 import tv.arclight.data.artSize
+import tv.arclight.data.Settings
 import tv.arclight.data.Wallpaper
 import java.io.File
 
@@ -175,57 +184,123 @@ internal fun WallpaperSetting(wallpaper: Wallpaper, open: () -> Unit) {
     }
 }
 
+private data class WallpaperOption(val theme: Wallpaper, val file: String = "") {
+    val add get() = theme == Wallpaper.DEVICE && file.isEmpty()
+}
+
+@Composable
+private fun WallpaperCard(
+    image: WallpaperOption, label: String, applied: Boolean, deleting: Boolean,
+    modifier: Modifier, focus: () -> Unit, select: () -> Unit,
+) {
+    Tile(modifier.onFocusChanged { if (it.isFocused) focus() }
+        .semantics { contentDescription = if (deleting) "删除$label" else label; selected = applied },
+        radius = 12.dp, zoom = 1.055f, click = select) {
+        if (image.add) {
+            Box(Modifier.matchParentSize().glass(12.dp, GlassCardFill), Alignment.Center) {
+                Symbol(Mark.FOLDER, Ink, 30.dp)
+            }
+        } else {
+            val files = (LocalContext.current.applicationContext as ArcLightApp).wallpaper
+            CompositionLocalProvider(LocalDeviceWallpaper provides files.file(image.file)) {
+                SceneThumbnail(image.theme, Modifier.matchParentSize())
+            }
+        }
+        if (applied || deleting) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(7.dp).size(23.dp)
+                .background(if (deleting) Color(0xE7AE2C40) else Ink, Pill), Alignment.Center) {
+                if (deleting) Symbol(Mark.TRASH, Ink, 14.dp) else Symbol(Mark.CHECK, OnLight, 15.dp)
+            }
+        }
+    }
+}
+
 /** Focus is a reversible preview. Back leaves the preference untouched. */
 @Composable
-internal fun WallpaperPicker(current: Wallpaper, close: () -> Unit, choose: (Wallpaper) -> Unit) {
+internal fun WallpaperPicker(
+    settings: Settings, close: () -> Unit, remove: (String) -> Unit, choose: (Wallpaper, String) -> Unit,
+) {
     val focusOnOpen = directionalInput()
-    Dialog(onDismissRequest = close,
+    val current = WallpaperOption(settings.wallpaper, settings.wallpaperFile)
+    val photos = remember(settings.wallpaperFiles) { settings.wallpaperFiles.reversed() }
+    var managing by remember(photos.isEmpty()) { mutableStateOf(false) }
+    var pending by remember(photos) { mutableStateOf<String?>(null) }
+    val back = { if (managing) managing = false else close() }
+    Dialog(onDismissRequest = back,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         RemoteInput(force = focusOnOpen)
-        BindPhoneKeys(dismiss = close)
+        if (pending == null) BindPhoneKeys(dismiss = back)
         CompositionLocalProvider(LocalAutoFocus provides true) {
-            val initial = rememberInitialFocus()
+            val initial = rememberInitialFocus(current, photos)
             val layout = LocalLayout.current
             val stacked = layout.portrait || layout.narrow && !layout.short
             val spacing = if (layout.compact) 10.dp else 15.dp
-            var preview by remember { mutableStateOf(current) }
+            var preview by remember(current, photos) { mutableStateOf(current) }
             val motion = LocalMotion.current
+            val files = (LocalContext.current.applicationContext as ArcLightApp).wallpaper
             Box(Modifier.fillMaxSize().background(Night)) {
-                Crossfade(preview, Modifier.matchParentSize(), animationSpec = tween(if (motion) 235 else 0),
-                    label = "wallpaper preview") { image ->
-                    val target = if (image == Wallpaper.DEVICE && LocalDeviceWallpaper.current == null) current else image
-                    WallpaperSurface(target, Modifier.fillMaxSize())
+                Crossfade(if (preview.add) current else preview, Modifier.matchParentSize(),
+                    animationSpec = tween(if (motion) 235 else 0), label = "wallpaper preview") { image ->
+                    CompositionLocalProvider(LocalDeviceWallpaper provides files.file(image.file)) {
+                        WallpaperSurface(image.theme, Modifier.fillMaxSize())
+                    }
                 }
                 Column(Modifier.align(Alignment.BottomStart).safeDrawingPadding()
-                    .padding(horizontal = Edge).padding(bottom = if (layout.compact) 20.dp else 40.dp)
-                    .widthIn(max = if (stacked) 610.dp else 1250.dp).fillMaxWidth()) {
-                    Label("默认背景", 15, Secondary, true)
-                    Label(scenes.getValue(preview).name, if (layout.short) 23 else 34, bold = true)
+                    .widthIn(max = if (stacked) 610.dp else 1250.dp).fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = Edge, vertical = if (layout.compact) 14.dp else 30.dp)) {
+                    val caption = if (preview.file.isEmpty()) scenes.getValue(preview.theme).name
+                        else "自选背景 ${photos.size - photos.indexOf(preview.file)}"
+                    if (!layout.short) Label("默认背景", 15, Secondary, true)
+                    Label(caption, if (layout.short) 23 else 34, bold = true)
                     for (group in scenes.entries.chunked(if (stacked) 3 else 6)) {
                         Spacer(Modifier.height(spacing))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
                             for ((item, scene) in group) {
-                                val applied = item == current
-                                Tile(Modifier.weight(1f).aspectRatio(if (stacked) 1.25f else 16f / 9).focusAt(initial, applied)
-                                    .onFocusChanged { if (it.isFocused) preview = item }
-                                    .semantics { contentDescription = scene.name; selected = applied },
-                                    radius = 12.dp, zoom = 1.055f, click = { choose(item) }) {
-                                    if (item != Wallpaper.DEVICE || applied) SceneThumbnail(item, Modifier.matchParentSize())
-                                    if (item == Wallpaper.DEVICE) {
-                                        Box(Modifier.matchParentSize().glass(12.dp, GlassCardFill), Alignment.Center) {
-                                            Symbol(Mark.FOLDER, Ink, 30.dp)
-                                        }
-                                    }
-                                    if (applied) {
-                                        Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(22.dp)
-                                            .background(Ink, Pill), Alignment.Center) {
-                                            Symbol(Mark.CHECK, OnLight, 15.dp)
-                                        }
+                                val image = WallpaperOption(item)
+                                WallpaperCard(image, scene.name, image == current, false,
+                                    Modifier.weight(1f).aspectRatio(if (stacked) 1.25f else 16f / 9)
+                                        .focusAt(initial, image == current),
+                                    { preview = image }) { choose(item, "") }
+                            }
+                        }
+                    }
+                    if (photos.isNotEmpty()) {
+                        val manager = remember { FocusRequester() }
+                        var lastPhoto by remember(current, photos) { mutableStateOf(FocusRequester.Default) }
+                        Spacer(Modifier.height(spacing))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Label(if (managing) "选择要删除的背景" else "我的背景  ·  ${photos.size}",
+                                15, Ink, true, modifier = Modifier.weight(1f))
+                            Action(if (managing) "完成" else "管理图片", small = true, chosen = managing,
+                                modifier = Modifier.focusRequester(manager).focusProperties { down = lastPhoto }) {
+                                managing = !managing
+                            }
+                        }
+                        key(photos, current) {
+                            val start = photos.indexOf(current.file).coerceAtLeast(0)
+                            LazyRow(state = rememberLazyListState(start), contentPadding = PaddingValues(7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                                itemsIndexed(photos, key = { _, file -> file }) { index, file ->
+                                    val image = WallpaperOption(Wallpaper.DEVICE, file)
+                                    val focus = remember { FocusRequester() }
+                                    WallpaperCard(image, "自选背景 ${photos.size - index}", image == current, managing,
+                                        Modifier.width(if (layout.compact) 118.dp else 160.dp)
+                                            .aspectRatio(16f / 9).focusAt(initial, image == current)
+                                            .focusRequester(focus).focusProperties { up = manager },
+                                        { preview = image; lastPhoto = focus }) {
+                                        if (managing) pending = file else choose(image.theme, file)
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+            pending?.let { file ->
+                val fallback = if (file == current.file) "当前背景会切回「放映厅」。" else ""
+                Confirm("删除自选背景？", "${fallback}只删除弧光保存的副本，原图不受影响。", "删除", { pending = null }) {
+                    remove(file)
                 }
             }
         }

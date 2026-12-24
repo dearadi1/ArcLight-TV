@@ -212,6 +212,8 @@ class CollectionInstrumentedTest {
                 app.library.setFavorite(film, false)
             }
             if (app.sources.state.filterNotNull().first().canUndo) app.sources.undo()
+            // DataStore commits before its StateFlow necessarily reflects the restored HTTP policy.
+            withTimeout(5_000) { app.sources.state.filterNotNull().first { it == original } }
         }
     }
 }

@@ -51,6 +51,8 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     private val clients = mutableMapOf<RemoteAccess.Peer, Pair<Int, RemoteCatalog>>()
     private var previousLibrary: List<Bookmark>? = null
     private var libraryVersion = 0L
+    private var previousPhotos: List<String>? = null
+    private var galleryVersion = 0L
     private var queueVersion = 0L
     private var previousQueue: List<RequestItem>? = null
     private var previousCharts: List<ChartRow>? = null
@@ -221,6 +223,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         ticket = ""
         // The queue and sleep timer belong to the player, independently of LAN service lifetime.
         previousLibrary = null
+        previousPhotos = null
         previousQueue = null
         previousCharts = null
         warning = ""
@@ -272,12 +275,15 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         if (previousQueue !== plan.items) { previousQueue = plan.items; queueVersion++ }
         if (previousCharts !== vm.chartRows) { previousCharts = vm.chartRows; chartsVersion++ }
         val settings = vm.settings
+        if (previousPhotos != settings.wallpaperFiles) { previousPhotos = settings.wallpaperFiles; galleryVersion++ }
         return json("name" to peer.name, "manager" to peer.manager, "page" to vm.page.label,
             "catalog" to user.prefix, "panel" to panel, "player" to player.snapshot(user, peer.manager),
             "charts" to vm.chartRows.array { it.chart.name }, "chartsVersion" to chartsVersion,
             "sites" to settings.searchSites(SearchMode.MANUAL).size, "results" to user.revision,
             "queue" to plan.items.size, "queueVersion" to queueVersion, "warning" to warning, "warningId" to warningNumber,
             "manage" to if (peer.manager) json("library" to libraryVersion, "wall" to settings.wallpaper.id,
+                "photo" to photoId(settings.wallpaperFile), "gallery" to galleryVersion,
+                "configured" to settings.sites.size,
                 "trusted" to remembered(peer),
                 "undo" to settings.canUndo, "automatic" to settings.automatic, "reduced" to settings.reducedMotion,
                 "timer" to if (plan.atEnd) -1 else plan.remaining / 1000, "typing" to (input != null)) else null)
@@ -380,9 +386,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         caller.check(true)
         val user = client(caller.peer)
         if (picture) {
-            app.wallpaper.choose(Wallpaper.DEVICE, beforeSave = {
-                withContext(Dispatchers.Main.immediate) { caller.check(true) }
-            }) { input }
+            app.wallpaper.choose(Wallpaper.DEVICE, beforeSave = guard(caller)) { input }
             return json("ok" to true)
         }
         val preview = withContext(Dispatchers.IO) { SiteParser.preview(input.readBounded()) }
@@ -390,9 +394,30 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         return stage(user, preview)
     }
 
-    override suspend fun cover(caller: Caller, id: String): ByteArray? {
-        caller.check()
-        return client(caller.peer).cover(id)
+    private fun guard(caller: Caller): suspend () -> Unit = {
+        withContext(Dispatchers.Main.immediate) { caller.check(true) }
+    }
+
+    override suspend fun export(caller: Caller): ByteArray {
+        caller.check(true)
+        val snapshot = vm.settings
+        val bytes = withContext(Dispatchers.Default) { snapshot.exportSites() }
+        caller.check(true)
+        require(snapshot.sites == vm.settings.sites)
+        return bytes
+    }
+
+    private fun photoId(name: String) = name.removePrefix("image-").removeSuffix(".img")
+    private fun photoFile(id: String) = vm.settings.wallpaperFiles.firstOrNull { photoId(it) == id }
+        ?: throw RemoteError("背景已移除，请刷新")
+
+    override suspend fun cover(caller: Caller, id: String, photo: Boolean): ByteArray? {
+        caller.check(manager = photo)
+        val user = client(caller.peer)
+        if (!photo) return user.cover(id)
+        val file = photoFile(id)
+        val bytes = user.photo(file)
+        return bytes.takeIf { file in vm.settings.wallpaperFiles }
     }
 
     override suspend fun command(caller: Caller, message: JSONObject): JSONObject {
@@ -439,12 +464,13 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
             }
             "automatic" -> app.sources.automatic(message.getBoolean("enabled"))
             "reduced" -> app.sources.reducedMotion(message.getBoolean("enabled"))
+            "photos" -> return json("photos" to vm.settings.wallpaperFiles.array(::photoId))
+            "selectPhoto" -> app.wallpaper.select(photoFile(message.getString("photo")), guard(caller))
+            "deletePhoto" -> app.wallpaper.delete(photoFile(message.getString("photo")), guard(caller))
             "wall" -> {
                 val wall = Wallpaper.entries.singleOrNull { it.id == message.getString("wall") && it != Wallpaper.DEVICE }
                     ?: throw RemoteError("请选择内置背景")
-                app.wallpaper.choose(wall, beforeSave = {
-                    withContext(Dispatchers.Main.immediate) { caller.check(true) }
-                })
+                app.wallpaper.choose(wall, beforeSave = guard(caller))
             }
             "preview" -> {
                 val url = webUrl(message.getString("url"))

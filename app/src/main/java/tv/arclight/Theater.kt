@@ -383,19 +383,20 @@ class Theater(application: Application) : AndroidViewModel(application) {
     fun autoSwitch(value: Boolean) = operation("设置未保存") { app.sources.automatic(value) }
     fun reduceMotion(value: Boolean) = operation("设置未保存") { app.sources.reducedMotion(value) }
     // A quick tab change cancels the current page's lookups, never a confirmed choice.
-    fun wallpaper(value: Wallpaper) {
+    private fun changeWallpaper(error: String, save: suspend () -> Unit) {
         viewModelScope.launch {
-            try { app.wallpaper.choose(value) }
-            catch (_: java.io.IOException) { notify("背景未保存") }
-        }
-    }
-    fun importWallpaper(image: Uri) {
-        viewModelScope.launch {
-            try { app.wallpaper.importImage(image) }
+            try { save() }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { notify("无法读取背景，请选择 32 MB 以内的图片") }
+            catch (_: Exception) { notify(error) }
         }
     }
+    fun wallpaper(value: Wallpaper, file: String) = changeWallpaper("背景未保存") {
+        if (value == Wallpaper.DEVICE) app.wallpaper.select(file) else app.wallpaper.choose(value)
+    }
+    fun importWallpaper(image: Uri) = changeWallpaper("无法读取背景，请选择 32 MB 以内的图片") {
+        app.wallpaper.importImage(image)
+    }
+    fun deleteWallpaper(file: String) = changeWallpaper("背景未删除") { app.wallpaper.delete(file) }
     fun downloadThreads(count: Int) = operation("线程设置未保存") { app.sources.downloadThreads(count) }
     fun downloadEpisodes(count: Int) = operation("并行集数未保存") { app.sources.downloadEpisodes(count) }
     fun removeWatchedOnExit(enabled: Boolean) = operation("设置未保存") {

@@ -214,7 +214,7 @@ internal fun RemotePanel(hub: RemoteHub) {
         } else if (managing) {
             Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Label("只信任自己的手机。开启遥控服务后，已信任的浏览器 30 天内可从收藏的网址直接恢复管理权限。", 14, Secondary, lines = 3)
+                Label("管理者可导出含请求头的片源、查看和删除自选背景。只信任自己的手机，已信任的浏览器 30 天内可免扫码恢复管理权限。", 14, Secondary, lines = 5)
                 if (hub.devices.isEmpty()) Label("尚无手机连接", 16)
                 hub.devices.forEach { device ->
                     key(device.peer) {

@@ -300,10 +300,10 @@ fun Sources(vm: Theater, settings: Settings) {
     }
     val close = { mode = "" }
     when (mode) {
-        "wallpaper" -> WallpaperPicker(settings.wallpaper, close) { chosen ->
-            if (chosen == Wallpaper.DEVICE) chooseImage()
+        "wallpaper" -> WallpaperPicker(settings, close, vm::deleteWallpaper) { chosen, file ->
+            if (chosen == Wallpaper.DEVICE && file.isEmpty()) chooseImage()
             else {
-                if (chosen != settings.wallpaper) vm.wallpaper(chosen)
+                if (chosen != settings.wallpaper || file != settings.wallpaperFile) vm.wallpaper(chosen, file)
                 close()
             }
         }

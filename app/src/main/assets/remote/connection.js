@@ -68,6 +68,10 @@ function connectRemote(onState, onDrop) {
             if (response.status === 429) throw Error('请求繁忙，请稍后再试')
             if (response.status === 413) throw Error('文件过大或为空')
             if (response.status === 403) throw Error('权限已改变，请重新连接')
+            if (path === 'export') {
+                if (!response.ok) throw Error('无法导出，请检查片源是否已变化或超过 2 MB')
+                return await response.blob()
+            }
             if (key) return response.ok ? await response.blob() : null
             const result = await response.json()
             if (result.error) throw Error(result.error)

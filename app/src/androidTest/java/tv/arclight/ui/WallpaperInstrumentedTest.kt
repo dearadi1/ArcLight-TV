@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
@@ -20,6 +21,7 @@ import kotlinx.coroutines.withTimeout
 import tv.arclight.ArcLightApp
 import tv.arclight.MainActivity
 import tv.arclight.R
+import tv.arclight.data.Settings
 import tv.arclight.data.Wallpaper
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -65,7 +67,7 @@ class WallpaperInstrumentedTest {
             // The row also contains the current name as plain text. Wait for
             // the preview tile's content description in the new window.
             if (focused && (node.contentDescription?.toString() == name ||
-                    name == "默认背景" && node.text?.toString() == name)) return true
+                    name in setOf("默认背景", "管理图片", "完成") && node.text?.toString() == name)) return true
             return (0 until node.childCount).any { i ->
                 node.getChild(i)?.let { matches(it, focused) } == true
             }
@@ -79,6 +81,73 @@ class WallpaperInstrumentedTest {
         fail("Wallpaper did not receive focus: $name")
     }
 
+    private fun tap(name: String) {
+        fun find(node: AccessibilityNodeInfo): Boolean {
+            if (node.text?.toString() == name || node.contentDescription?.toString() == name) {
+                var button: AccessibilityNodeInfo? = node
+                while (button != null && !button.isClickable) button = button.parent
+                if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
+            }
+            return (0 until node.childCount).any { node.getChild(it)?.let(::find) == true }
+        }
+        val deadline = SystemClock.elapsedRealtime() + 5000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (instrumentation.uiAutomation.activeRoot()?.let(::find) == true) return
+            SystemClock.sleep(50)
+        }
+        fail("Could not tap $name")
+    }
+
+    @Test fun personalGalleryHasFocusSelectionAndACancellableDelete() = runBlocking<Unit> {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        val app = instrumentation.targetContext.applicationContext as ArcLightApp
+        val source = app.sources.state.filterNotNull()
+        val before = source.first()
+        assumeTrue(before.sites.all { it.api.host == "127.0.0.1" } && before.wallpaper != Wallpaper.DEVICE &&
+            before.wallpaperFiles.isEmpty())
+        val selected = AtomicReference<String?>()
+        val removed = AtomicReference<String?>()
+        try {
+            for (image in listOf(R.drawable.topic_forest, R.drawable.topic_dawn)) {
+                app.wallpaper.choose(Wallpaper.DEVICE) { app.resources.openRawResource(image) }
+            }
+            val snapshot = withTimeout(4000) { source.first { it.wallpaperFiles.size == 2 } }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        CompositionLocalProvider(LocalLayout provides windowLayout()) {
+                            RemoteInput(force = true)
+                            WallpaperPicker(snapshot, {}, removed::set) { _, file -> selected.set(file) }
+                        }
+                    }
+                }
+                focusOn("自选背景 2")
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                focusOn("自选背景 1")
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                instrumentation.waitForIdleSync()
+                assertEquals(snapshot.wallpaperFiles.first(), selected.get())
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
+                focusOn("管理图片")
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                focusOn("完成")
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+                focusOn("删除自选背景 1")
+                tap("删除自选背景 2")
+                tap("取消")
+                assertNull(removed.get())
+                tap("删除自选背景 1")
+                tap("删除")
+                instrumentation.waitForIdleSync()
+                assertEquals(snapshot.wallpaperFiles.first(), removed.get())
+            }
+        } finally {
+            app.wallpaper.choose(before.wallpaper)
+            for (name in source.first().wallpaperFiles) app.wallpaper.delete(name)
+            withTimeout(4000) { source.first { it == before } }
+        }
+    }
+
     @Test fun previewCanBeDiscardedAndConfirmChoosesOnlyTheFocusedImage() {
         val open = mutableStateOf(false)
         val saved = AtomicReference<Wallpaper?>()
@@ -90,8 +159,9 @@ class WallpaperInstrumentedTest {
                     Box(Modifier.focusRequester(rememberInitialFocus())) {
                         WallpaperSetting(Wallpaper.FOREST) { open.value = true }
                     }
-                    if (open.value) WallpaperPicker(Wallpaper.FOREST, { open.value = false }) {
-                        saved.set(it)
+                    if (open.value) WallpaperPicker(Settings(wallpaper = Wallpaper.FOREST),
+                        { open.value = false }, { fail("Built-in images cannot be deleted") }) { theme, _ ->
+                        saved.set(theme)
                         open.value = false
                     }
                 }
@@ -137,7 +207,7 @@ class WallpaperInstrumentedTest {
         }
     }
 
-    @Test fun deviceImageIsCopiedReplacedAndKeptOnDecodeFailure() = runBlocking<Unit> {
+    @Test fun deviceImagesSurviveSwitchesAndOnlyAnExplicitDeleteRemovesTheCopy() = runBlocking<Unit> {
         assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
         val app = instrumentation.targetContext.applicationContext as ArcLightApp
         val source = app.sources.state.filterNotNull()
@@ -150,16 +220,37 @@ class WallpaperInstrumentedTest {
             val first = withTimeout(4000) { source.first { it.wallpaper == Wallpaper.DEVICE } }
             val file = requireNotNull(wallpapers.file(first.wallpaperFile))
             assertTrue(file.isFile)
-            assertEquals(before.copy(wallpaper = Wallpaper.DEVICE, wallpaperFile = file.name), first)
+            assertEquals(before.copy(wallpaper = Wallpaper.DEVICE, wallpaperFile = file.name,
+                wallpaperFiles = before.wallpaperFiles + file.name), first)
             val failed = runCatching { wallpapers.choose(Wallpaper.DEVICE) { "bad image".byteInputStream() } }
             assertTrue(failed.isFailure)
             assertEquals(first, source.first())
             assertTrue(file.isFile)
             wallpapers.choose(Wallpaper.DEVICE) { app.resources.openRawResource(R.drawable.topic_dawn) }
             val replaced = withTimeout(4000) { source.first { it.wallpaperFile != first.wallpaperFile } }
+            val second = requireNotNull(wallpapers.file(replaced.wallpaperFile))
+            assertEquals(first.wallpaperFiles + second.name, replaced.wallpaperFiles)
+            wallpapers.choose(Wallpaper.ORBIT)
+            val builtin = withTimeout(4000) { source.first { it.wallpaper == Wallpaper.ORBIT } }
+            assertTrue(file.isFile && second.isFile)
+            assertEquals(replaced.wallpaperFiles, builtin.wallpaperFiles)
+            assertTrue(runCatching { wallpapers.delete("orbit") }.isFailure)
+            assertTrue(runCatching { wallpapers.delete("../" + file.name) }.isFailure)
+            assertTrue(runCatching { wallpapers.select(second.name) { error("revoked") } }.isFailure)
+            assertTrue(runCatching { wallpapers.delete(second.name) { error("revoked") } }.isFailure)
+            assertEquals(builtin, source.first())
+            wallpapers.select(file.name)
+            withTimeout(4000) { source.first { it.wallpaperFile == file.name } }
+            wallpapers.delete(second.name)
+            assertEquals(first, withTimeout(4000) { source.first { second.name !in it.wallpaperFiles } })
+            assertFalse(second.exists())
+            assertTrue(runCatching { wallpapers.select(second.name) }.isFailure)
+            wallpapers.delete(file.name)
             assertFalse(file.exists())
-            assertTrue(requireNotNull(wallpapers.file(replaced.wallpaperFile)).isFile)
+            assertEquals(before.copy(wallpaper = Wallpaper.CINEMA),
+                withTimeout(4000) { source.first { it.wallpaperFile.isEmpty() } })
         } finally {
+            for (name in source.first().wallpaperFiles - before.wallpaperFiles) wallpapers.delete(name)
             wallpapers.choose(before.wallpaper)
             assertEquals(before, withTimeout(4000) { source.first { it.wallpaper == before.wallpaper } })
         }
