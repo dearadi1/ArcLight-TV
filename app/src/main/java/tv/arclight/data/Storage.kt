@@ -1,6 +1,7 @@
 package tv.arclight.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -33,12 +34,17 @@ private val motion = booleanPreferencesKey("reduced_motion")
 private val remote = booleanPreferencesKey("phone_remote")
 private val background = stringPreferencesKey("wallpaper")
 private val picture = stringPreferencesKey("wallpaper_image")
+private val gallery = stringPreferencesKey("wallpaper_gallery")
 private val threads = intPreferencesKey("episode_threads")
 private val parallel = intPreferencesKey("parallel_episodes")
 private val cleanup = booleanPreferencesKey("remove_watched_on_exit")
 
 const val MAX_HISTORY = 500
 const val MAX_FAVORITES = 500
+
+// Versions with a single personal background only stored the selected filename.
+private fun Preferences.photos() = (this[gallery] ?: this[picture]).orEmpty().lines()
+    .filter(privateImage::matches).distinct()
 
 class SiteStore(context: Context, scope: CoroutineScope, defaults: Settings = Settings()) {
     private val store = context.config
@@ -47,6 +53,7 @@ class SiteStore(context: Context, scope: CoroutineScope, defaults: Settings = Se
             .copy(reducedMotion = prefs[motion] ?: defaults.reducedMotion, phoneRemote = prefs[remote] ?: false,
                 wallpaper = Wallpaper.restore(prefs[background]),
                 wallpaperFile = prefs[picture].orEmpty(),
+                wallpaperFiles = prefs.photos(),
                 removeWatchedOnExit = prefs[cleanup] ?: true,
                 downloadEpisodes = prefs[parallel]?.takeIf { it in episodeOptions } ?: defaults.downloadEpisodes,
                 downloadThreads = prefs[threads]?.takeIf { it in threadOptions } ?: defaults.downloadThreads)
@@ -78,11 +85,26 @@ class SiteStore(context: Context, scope: CoroutineScope, defaults: Settings = Se
     suspend fun automatic(enabled: Boolean) { store.edit { it[switch] = enabled } }
     suspend fun reducedMotion(enabled: Boolean) { store.edit { it[motion] = enabled } }
     suspend fun phoneRemote(enabled: Boolean) { store.edit { it[remote] = enabled } }
-    internal suspend fun wallpaper(value: Wallpaper, file: String = "") {
+    internal suspend fun wallpaper(value: Wallpaper, file: String = "", imported: Boolean = false) {
         require((value == Wallpaper.DEVICE) == file.isNotEmpty())
         store.edit {
+            val saved = it.photos()
+            if (imported) require(privateImage.matches(file) && file !in saved)
+            else require(file.isEmpty() || file in saved)
+            it[gallery] = (if (imported) saved + file else saved).joinToString("\n")
             it[background] = value.id
             if (file.isEmpty()) it.remove(picture) else it[picture] = file
+        }
+    }
+    internal suspend fun removeWallpaper(file: String) {
+        store.edit {
+            val saved = it.photos()
+            require(file in saved)
+            it[gallery] = (saved - file).joinToString("\n")
+            if (file == it[picture]) {
+                it.remove(picture)
+                it[background] = Wallpaper.CINEMA.id
+            }
         }
     }
     suspend fun removeWatchedOnExit(enabled: Boolean) { store.edit { it[cleanup] = enabled } }

@@ -75,6 +75,7 @@ class RemoteTest {
         assertNull(enter("", peer.token))
         assertNull(access.current(peer.token))
         for (op in listOf("favorite", "remove", "first", "dequeue", "playItem", "timer", "seriesFirst", "wall", "key",
+            "photos", "selectPhoto", "deletePhoto", "export",
             "type", "preview", "apply", "undo", "automatic", "reduced", "track", "skip", "mark", "exit")) {
             assertFalse(op, op in visitorActions)
         }

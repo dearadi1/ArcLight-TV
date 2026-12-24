@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -14,7 +15,7 @@ import java.io.File
 import java.io.InputStream
 
 private const val MAX_BYTES = 32 * 1024 * 1024
-private val privateImage = Regex("image-[a-zA-Z0-9-]+[.]img")
+internal val privateImage = Regex("image-[a-zA-Z0-9-]+[.]img")
 
 /** An imported file has a unique Coil key. Never keep a provider URI or require storage permissions. */
 internal class DeviceWallpaper(private val context: Context, private val store: SiteStore) {
@@ -26,6 +27,26 @@ internal class DeviceWallpaper(private val context: Context, private val store: 
     suspend fun importImage(uri: Uri) {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
         choose(Wallpaper.DEVICE) { requireNotNull(context.contentResolver.openInputStream(uri)) }
+    }
+
+    suspend fun select(name: String, beforeSave: suspend () -> Unit = {}) = withContext(Dispatchers.IO) {
+        changes.withLock {
+            require(file(name)?.isFile == true)
+            beforeSave()
+            store.wallpaper(Wallpaper.DEVICE, name)
+        }
+    }
+
+    suspend fun delete(name: String, beforeSave: suspend () -> Unit = {}) = withContext(Dispatchers.IO) {
+        changes.withLock {
+            val image = requireNotNull(file(name))
+            beforeSave()
+            withContext(NonCancellable) {
+                // The store also checks membership. A stale request cannot delete an unrelated file.
+                store.removeWallpaper(name)
+                check(!image.exists() || image.delete())
+            }
+        }
     }
 
     suspend fun choose(
@@ -68,9 +89,11 @@ internal class DeviceWallpaper(private val context: Context, private val store: 
                     requireNotNull(BitmapFactory.decodeFile(image.path, opts)).recycle()
                 }
                 beforeSave()
-                store.wallpaper(value, image?.name.orEmpty())
-                saved = true
-                dir.listFiles()?.filter { it != image && privateImage.matches(it.name) }?.forEach { it.delete() }
+                // Once committed, cancellation of the caller must not remove a referenced image.
+                withContext(NonCancellable) {
+                    store.wallpaper(value, image?.name.orEmpty(), imported = image != null)
+                    saved = true
+                }
             } finally {
                 if (!saved) image?.delete()
             }

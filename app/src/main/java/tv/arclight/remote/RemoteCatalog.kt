@@ -6,6 +6,8 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.size.Precision
+import coil3.size.Scale
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.firstOrNull
 import org.json.JSONObject
@@ -129,16 +131,25 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
         val film = row.subject?.let { vm.loadArtwork(it) } ?: row.film
         for (address in film.coverCandidates(vm.settings.allowHttp)) {
             val request = ImageRequest.Builder(app).data(address.toString()).allowHardware(false).size(480, 360).build()
-            val result = SingletonImageLoader.get(app).execute(request) as? SuccessResult ?: continue
-            val bitmap = (result.image as? BitmapImage)?.bitmap ?: continue
-            val bytes = withContext(Dispatchers.Default) {
-                ByteArrayOutputStream().use { out ->
-                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)) out.toByteArray() else null
-                }
-            }
-            if (bytes != null) return bytes
+            thumbnail(request)?.let { return it }
         }
         return null
+    }
+
+    suspend fun photo(name: String): ByteArray? {
+        val file = app.wallpaper.file(name) ?: return null
+        return thumbnail(ImageRequest.Builder(app).data(file).allowHardware(false)
+            .size(448, 448).scale(Scale.FIT).precision(Precision.EXACT).build())
+    }
+
+    private suspend fun thumbnail(request: ImageRequest): ByteArray? {
+        val result = SingletonImageLoader.get(app).execute(request) as? SuccessResult ?: return null
+        val bitmap = (result.image as? BitmapImage)?.bitmap ?: return null
+        return withContext(Dispatchers.Default) {
+            ByteArrayOutputStream().use { out ->
+                if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)) out.toByteArray() else null
+            }
+        }
     }
 
     fun search(message: JSONObject) {

@@ -85,6 +85,7 @@ data class Settings(
     val wallpaper: Wallpaper = Wallpaper.CINEMA,
     val wallpaperFile: String = "",
     val phoneRemote: Boolean = false,
+    val wallpaperFiles: List<String> = emptyList(),
 ) {
     val active get() = sites.filter { it.enabled && (allowHttp || it.api.isHttps) }
     private fun sourceList() = JSONObject()

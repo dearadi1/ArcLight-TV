@@ -38,7 +38,8 @@ internal interface RemoteHost {
     fun state(peer: RemoteAccess.Peer): JSONObject
     suspend fun command(caller: Caller, message: JSONObject): JSONObject
     suspend fun upload(caller: Caller, picture: Boolean, input: InputStream): JSONObject
-    suspend fun cover(caller: Caller, id: String): ByteArray?
+    suspend fun export(caller: Caller): ByteArray
+    suspend fun cover(caller: Caller, id: String, photo: Boolean): ByteArray?
 }
 
 /** The only public data is the web app and the bundled wallpaper thumbnails.
@@ -74,20 +75,23 @@ internal class RemoteWire(
             }
             post("/config") { body(call, false) }
             post("/picture") { body(call, true) }
-            post("/cover") {
-                val caller = authenticated(call)
-                if (caller == null) return@post call.respond(HttpStatusCode.Forbidden)
-                if (!covers.tryAcquire()) return@post call.respond(HttpStatusCode.TooManyRequests)
+            post("/cover") { image(call, false) }
+            post("/photo") { image(call, true) }
+            post("/export") {
+                val caller = authenticated(call, manager = true) ?: return@post call.respond(HttpStatusCode.Forbidden)
+                if (!uploads.tryAcquire()) return@post call.respond(HttpStatusCode.TooManyRequests)
                 try {
-                    val id = call.request.headers["X-Item"].orEmpty()
-                    val image = withContext(ui) { host.cover(caller, id).also { caller.check() } }
-                    if (image != null) call.respondBytes(image, ContentType.Image.JPEG)
-                    else call.respond(HttpStatusCode.NotFound)
+                    val data = withContext(ui) { host.export(caller).also { caller.check(true) } }
+                    call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"ArcLight-sites.json\"")
+                    call.response.header("X-Content-Type-Options", "nosniff")
+                    call.respondBytes(data, ContentType.Application.Json)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (_: RemoteError) {
+                    call.respond(HttpStatusCode.Forbidden)
                 } catch (_: Exception) {
-                    call.respond(HttpStatusCode.NotFound)
-                } finally { covers.release() }
+                    call.respond(HttpStatusCode.BadRequest)
+                } finally { uploads.release() }
             }
             webSocket("/live") {
                 if (!allowed(call) || !connections.tryAcquire()) {
@@ -119,16 +123,30 @@ internal class RemoteWire(
         call.respondBytes(bytes, type)
     }
 
-    private suspend fun authenticated(call: ApplicationCall): Caller? {
+    private suspend fun authenticated(call: ApplicationCall, manager: Boolean = false): Caller? {
         if (!allowed(call)) return null
         call.response.header(HttpHeaders.CacheControl, "no-store")
         val token = call.request.headers["X-Session"] ?: return null
-        return withContext(ui) { host.access.current(token)?.let(::Caller) }
+        return withContext(ui) { host.access.current(token)?.takeIf { !manager || it.manager }?.let(::Caller) }
+    }
+
+    private suspend fun image(call: ApplicationCall, photo: Boolean) {
+        val caller = authenticated(call, manager = photo) ?: return call.respond(HttpStatusCode.Forbidden)
+        if (!covers.tryAcquire()) return call.respond(HttpStatusCode.TooManyRequests)
+        try {
+            val id = call.request.headers["X-Item"].orEmpty()
+            val image = withContext(ui) { host.cover(caller, id, photo).also { caller.check(photo) } }
+            if (image != null) call.respondBytes(image, ContentType.Image.JPEG)
+            else call.respond(HttpStatusCode.NotFound)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            call.respond(HttpStatusCode.NotFound)
+        } finally { covers.release() }
     }
 
     private suspend fun body(call: ApplicationCall, picture: Boolean) {
-        val caller = authenticated(call) ?: return call.respond(HttpStatusCode.Forbidden)
-        if (!withContext(ui) { caller.peer.manager }) return call.respond(HttpStatusCode.Forbidden)
+        val caller = authenticated(call, manager = true) ?: return call.respond(HttpStatusCode.Forbidden)
         val limit = if (picture) 32 * 1024 * 1024 else CONFIG_LIMIT
         val length = call.request.contentLength() ?: -1
         if (length !in 1L..limit.toLong()) return call.respond(HttpStatusCode.PayloadTooLarge)

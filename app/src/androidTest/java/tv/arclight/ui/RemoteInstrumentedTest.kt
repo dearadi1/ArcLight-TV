@@ -1,6 +1,7 @@
 package tv.arclight.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -32,6 +33,8 @@ import org.junit.runner.RunWith
 import tv.arclight.ArcLightApp
 import tv.arclight.MainActivity
 import tv.arclight.Theater
+import tv.arclight.data.SiteParser
+import tv.arclight.data.Wallpaper
 import tv.arclight.remote.RemoteWire
 import tv.arclight.remote.json
 import tv.arclight.remote.secret
@@ -87,8 +90,8 @@ class RemoteInstrumentedTest {
             if (message.has("session")) credential = message.getString("session")
             frames.offer(message)
         }
-        fun cover(key: String, expected: Int) {
-            val request = Request.Builder().url(address + "/cover")
+        fun cover(key: String, expected: Int, photo: Boolean = false) {
+            val request = Request.Builder().url(address + if (photo) "/photo" else "/cover")
                 .header("Origin", address).header("X-Session", credential).header("X-Item", key)
                 .post(ByteArray(0).toRequestBody()).build()
             http.newCall(request).execute().use {
@@ -96,7 +99,13 @@ class RemoteInstrumentedTest {
                 if (expected == 200) {
                     assertEquals("image/jpeg", it.header("Content-Type"))
                     assertEquals("no-store", it.header("Cache-Control"))
-                    assertTrue(it.body.bytes().size > 100)
+                    val bytes = it.body.bytes()
+                    assertTrue(bytes.size > 100)
+                    if (photo) {
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                        assertTrue(opts.outWidth in 1..448 && opts.outHeight in 1..448)
+                    }
                 }
             }
         }
@@ -332,10 +341,136 @@ class RemoteInstrumentedTest {
 
     // Use the packaged page and a real layout engine. An HTTP-only check cannot catch an
     // IntersectionObserver waiting forever for an image with display:none.
-    @Test fun browserLoadsPostersAndConfirmsSettings() = runBlocking<Unit> {
+    private inner class Browser(private val activity: ActivityScenario<MainActivity>) {
+        lateinit var web: WebView
+        fun openPage(url: String) = activity.onActivity { screen ->
+            web = WebView(screen).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                val width = minOf(resources.displayMetrics.widthPixels, (390 * resources.displayMetrics.density).toInt())
+                screen.addContentView(this, ViewGroup.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT))
+                loadUrl(url)
+            }
+        }
+        fun closePage() = activity.onActivity {
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.destroy()
+        }
+        fun js(script: String): String {
+            val result = LinkedBlockingQueue<String>()
+            activity.onActivity { web.evaluateJavascript(script) { result.offer(it ?: "null") } }
+            return checkNotNull(result.poll(5, TimeUnit.SECONDS))
+        }
+        fun expect(label: String, script: String) = await(label) { js("Boolean($script)") == "true" }
+        fun click(op: String) {
+            val selector = "document.querySelector('[data-op=\"$op\"]')"
+            expect(op, selector)
+            js("$selector.click()")
+        }
+    }
+
+    private fun Endpoint.withBrowser(block: Browser.() -> Unit) {
+        val ticket = issue()
+        val link = scan(address + "/#" + ticket)
+        Browser(activity).apply {
+            openPage(link)
+            try { block() } finally { closePage() }
+        }
+    }
+
+    private fun requireBrowser() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
         assumeTrue(android.os.Build.VERSION.SDK_INT >= 26 &&
             (WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0) >= 92)
+    }
+
+    @Test fun browserExportsTheActualFileAndManagesOnlyPersonalPhotos() = runBlocking<Unit> {
+        requireBrowser()
+        val app = instrumentation.targetContext.applicationContext as ArcLightApp
+        val original = app.sources.state.filterNotNull().first()
+        assumeTrue(original.sites.all { it.api.host == "127.0.0.1" } && !original.canUndo)
+        assumeTrue(original.wallpaper != Wallpaper.DEVICE && original.wallpaperFiles.isEmpty())
+        val demo = app.network.importFrom("http://127.0.0.1:18758/sources.json", true)
+        try {
+            app.sources.replace(demo, true)
+            val snapshot = app.sources.state.filterNotNull().first { it.active.size == 2 && it.canUndo }
+            withEndpoint {
+                withBrowser {
+                    expect("guest", "document.querySelector('.ar-mode')?.textContent === '访客'")
+                    grant(true)
+                    expect("manager", "document.querySelector('.ar-mode')?.textContent === '管理者'")
+                    click("nav:3")
+                    expect("export button", "document.querySelector('[data-op=\"export\"]:enabled')")
+                    // Inspect the exact blob passed to the browser, without writing a public download in the AVD.
+                    js("""
+                        window.fixtureBlobs = new Map()
+                        const create = URL.createObjectURL.bind(URL)
+                        URL.createObjectURL = data => {
+                            const url = create(data)
+                            window.fixtureBlobs.set(url, data)
+                            return url
+                        }
+                        HTMLAnchorElement.prototype.click = function() {
+                            window.fixtureName = this.download
+                            window.fixtureBlobs.get(this.href).text().then(text => window.fixtureSites = text)
+                        }
+                    """.trimIndent())
+                    click("export")
+                    expect("JSON download", "window.fixtureSites && window.fixtureName?.endsWith('.json')")
+                    val downloaded = JSONArray("[" + js("window.fixtureSites") + "]").getString(0)
+                    assertEquals(snapshot.exportSites().decodeToString(), downloaded)
+                    click("wall")
+                    js("""
+                        fetch('/theme/forest').then(response => response.blob()).then(blob => {
+                            const data = new DataTransfer()
+                            data.items.add(new File([blob], 'sample.webp', { type: blob.type }))
+                            const input = document.querySelector('#picture')
+                            input.files = data.files
+                            input.dispatchEvent(new Event('change', { bubbles:true }))
+                        })
+                    """.trimIndent())
+                    expect("local preview", "document.querySelector('.ar-preview')?.naturalWidth > 0")
+                    assertTrue(vm.settings.wallpaperFiles.isEmpty())
+                    click("saveImage")
+                    await("upload from browser") { vm.settings.wallpaper == Wallpaper.DEVICE }
+                    expect("applied", "document.querySelector('.ar-mask').hidden")
+                    val current = vm.settings.wallpaperFile
+                    click("wall")
+                    val card = "document.querySelector('.ar-photo')"
+                    expect("saved gallery", card)
+                    js("$card.scrollIntoView({ block:'nearest' })")
+                    expect("private thumbnail", "$card?.querySelector('img')?.naturalWidth > 0")
+                    expect("no overflow", "document.querySelector('#gallery').scrollWidth <= document.querySelector('#gallery').clientWidth")
+                    click("theme:orbit")
+                    await("switch to built-in") { vm.settings.wallpaper == Wallpaper.ORBIT }
+                    expect("selection moved", "$card.getAttribute('aria-pressed') === 'false'")
+                    js("$card.click()")
+                    await("reuse without upload") { vm.settings.wallpaperFile == current }
+                    expect("selection restored", "$card.getAttribute('aria-pressed') === 'true'")
+                    click("managePhotos")
+                    assertEquals("1", js("document.querySelectorAll('[data-op^=\"removePhoto:\"]').length"))
+                    js("$card.click()")
+                    expect("confirm", "document.querySelector('[data-op^=\"deletePhoto:\"]')")
+                    assertEquals(current, vm.settings.wallpaperFile)
+                    js("document.querySelector('[data-op^=\"deletePhoto:\"]').click()")
+                    await("removed") { vm.settings.wallpaper == Wallpaper.CINEMA && vm.settings.wallpaperFiles.isEmpty() }
+                    expect("sheet dismissed", "document.querySelector('.ar-mask').hidden")
+                    click("wall")
+                    expect("gallery closed on revoke", "document.querySelector('#gallery')")
+                    grant(false)
+                    expect("no manager actions", "!document.querySelector('#gallery, [data-op=\"export\"]')")
+                }
+            }
+        } finally {
+            app.wallpaper.choose(original.wallpaper)
+            for (name in app.sources.state.filterNotNull().first().wallpaperFiles) app.wallpaper.delete(name)
+            app.sources.undo()
+            await("restore gallery fixture") { app.sources.state.value == original }
+        }
+    }
+
+    @Test fun browserLoadsPostersAndConfirmsSettings() = runBlocking<Unit> {
+        requireBrowser()
         val app = instrumentation.targetContext.applicationContext as ArcLightApp
         val original = app.sources.state.filterNotNull().first()
         assumeTrue(original.sites.all { it.api.host == "127.0.0.1" } && !original.canUndo)
@@ -344,35 +479,7 @@ class RemoteInstrumentedTest {
             app.sources.replace(demo, true)
             app.sources.state.filterNotNull().first { it.active.size == 2 }
             withEndpoint {
-                val ticket = issue()
-                val link = scan(address + "/#" + ticket)
-                lateinit var web: WebView
-                fun openPage(url: String) = activity.onActivity { screen ->
-                    web = WebView(screen).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        val width = (390 * resources.displayMetrics.density).toInt()
-                        screen.addContentView(this, ViewGroup.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT))
-                        loadUrl(url)
-                    }
-                }
-                fun closePage() = activity.onActivity {
-                    (web.parent as? ViewGroup)?.removeView(web)
-                    web.destroy()
-                }
-                openPage(link)
-                fun js(script: String): String {
-                    val result = LinkedBlockingQueue<String>()
-                    activity.onActivity { web.evaluateJavascript(script) { result.offer(it ?: "null") } }
-                    return checkNotNull(result.poll(5, TimeUnit.SECONDS))
-                }
-                fun expect(label: String, script: String) = await(label) { js("Boolean($script)") == "true" }
-                fun click(op: String) {
-                    val selector = "document.querySelector('[data-op=\"$op\"]')"
-                    expect(op, selector)
-                    js("$selector.click()")
-                }
-                try {
+                withBrowser {
                     click("nav:1")
                     js("document.querySelector('#query').value='海报联调';document.querySelector('#find button').click()")
                     expect("search results", "document.querySelectorAll('#rows .ar-item').length === 30")
@@ -422,8 +529,6 @@ class RemoteInstrumentedTest {
                     click("leave")
                     expect("forget device", "!localStorage.getItem('session') && !localStorage.getItem('device')")
                     await("removed on TV") { hub.access.peers.isEmpty() }
-                } finally {
-                    closePage()
                 }
             }
         } finally {
@@ -551,7 +656,7 @@ class RemoteInstrumentedTest {
         val app = instrumentation.targetContext.applicationContext as ArcLightApp
         val original = app.sources.state.filterNotNull().first()
         assumeTrue(original.sites.all { it.api.host == "127.0.0.1" } && !original.canUndo)
-        assumeTrue(original.wallpaper != tv.arclight.data.Wallpaper.DEVICE)
+        assumeTrue(original.wallpaper != Wallpaper.DEVICE && original.wallpaperFiles.isEmpty())
         val config = """{"sites":[
             {"key":"demo","name":"测试","type":1,"api":"https://demo.invalid/fixture","header":{"X-Example":"private-value"}},
             {"key":"http","name":"明文","type":1,"api":"http://demo.invalid/clear"},
@@ -569,13 +674,25 @@ class RemoteInstrumentedTest {
                             .post(bytes.toRequestBody()).build()
                         return http.newCall(request).execute().use {
                             assertEquals(path, status, it.code)
+                            if (path == "export" && status == 200) {
+                                assertEquals("no-store", it.header("Cache-Control"))
+                                assertEquals("application/json", it.header("Content-Type"))
+                                assertTrue(it.header("Content-Disposition").orEmpty().startsWith("attachment;"))
+                            }
                             it.body.string()
                         }
                     }
                     post("config", config, 403)
                     post("picture", config, 403)
+                    val empty = ByteArray(0)
+                    post("export", empty, 403)
+                    phone.cover("test", 403, photo = true)
+                    phone.request("photos", denied = true)
                     grant(true)
                     phone.state("manager") { it.has("manage") }
+                    post("export", empty, 403, origin = "http://demo.invalid")
+                    post("export", empty, 403, credential = secret())
+                    if (original.sites.isEmpty()) post("export", empty, 400)
                     post("config", config, 403, origin = "http://demo.invalid")
                     post("config", config, 403, credential = secret())
                     post("config", ByteArray(0), 413)
@@ -593,6 +710,10 @@ class RemoteInstrumentedTest {
                     phone.request("apply", "preview" to review.getString("id"))
                     await("changed configuration") { vm.settings.sites.singleOrNull()?.key == "demo" }
                     assertFalse(vm.settings.allowHttp)
+                    val exported = post("export", empty, 200)
+                    assertEquals(vm.settings.sites, SiteParser.preview(exported).sites)
+                    assertArrayEquals(vm.settings.exportSites(), exported.toByteArray())
+                    assertFalse(phone.request("sync").toString().contains("private-value"))
                     phone.request("apply", "preview" to review.getString("id"), denied = true)
                     phone.request("undo")
                     await("undo") { vm.settings.sites == original.sites && !vm.settings.canUndo }
@@ -602,15 +723,45 @@ class RemoteInstrumentedTest {
                     await("device wallpaper") { vm.settings.wallpaperFile.isNotEmpty() }
                     val image = requireNotNull(app.wallpaper.file(vm.settings.wallpaperFile))
                     assertTrue(image.isFile)
+                    val id = phone.request("photos").getJSONArray("photos").getString(0)
+                    assertFalse(id.contains("image-") || id.contains(".img"))
+                    phone.cover(id, 200, photo = true)
+                    phone.cover("../$id", 404, photo = true)
+                    phone.request("deletePhoto", "photo" to "cinema", denied = true)
+                    phone.request("deletePhoto", "photo" to "../$id", denied = true)
+                    phone.request("selectPhoto", "photo" to "orbit", denied = true)
+                    post("picture", requireNotNull(hub.asset("dawn")), 200)
+                    await("saved both") { vm.settings.wallpaperFiles.size == 2 }
+                    val second = phone.request("photos").getJSONArray("photos").getString(1)
                     phone.request("wall", "wall" to original.wallpaper.id)
-                    await("restore background") { vm.settings.wallpaper == original.wallpaper && !image.exists() }
+                    await("restore background") { vm.settings.wallpaper == original.wallpaper }
+                    assertTrue(image.isFile)
+                    phone.request("selectPhoto", "photo" to id)
+                    await("use stored background") { vm.settings.wallpaperFile == image.name }
+                    phone.request("deletePhoto", "photo" to second)
+                    await("kept current") { vm.settings.wallpaperFiles == listOf(image.name) }
+                    assertEquals(image.name, vm.settings.wallpaperFile)
+                    phone.cover(second, 404, photo = true)
                     grant(false)
                     post("picture", config, 403)
+                    post("export", empty, 403)
+                    phone.cover(id, 403, photo = true)
+                    phone.request("deletePhoto", "photo" to id, denied = true)
+                    phone.request("selectPhoto", "photo" to id, denied = true)
+                    assertFalse(phone.request("sync").has("manage"))
+                    grant(true)
+                    phone.request("deletePhoto", "photo" to id)
+                    await("fallback") { vm.settings.wallpaper == Wallpaper.CINEMA && !image.exists() }
+                    phone.request("deletePhoto", "photo" to id, denied = true)
+                    phone.cover(id, 404, photo = true)
                 }
             }
         } finally {
             if (app.sources.state.filterNotNull().first().canUndo) app.sources.undo()
             app.wallpaper.choose(original.wallpaper)
+            for (name in app.sources.state.filterNotNull().first().wallpaperFiles - original.wallpaperFiles)
+                app.wallpaper.delete(name)
+            await("restore import and photo fixture") { app.sources.state.value == original }
         }
     }
 
