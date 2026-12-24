@@ -28,8 +28,8 @@
 
 1. 任务完成后、首次提交前，执行 `git fetch origin`，再用 `git switch --no-track -c <分支名> origin/main` 创建并切换到任务分支。若已有该任务的专属分支，直接复用。只提交本任务相关改动，保留工作区里的其他改动。
 2. 完成相关验证后，用 `git branch --show-current` 确认当前是任务分支，检查 `git diff origin/main...HEAD`，再用 `git push -u origin HEAD` 推送。创建目标为 `main` 的草稿 PR，写明改动内容、验证结果和未验证项，并向用户返回 PR 链接。
-3. 同一任务的后续修订继续推送到原分支，更新原 PR。准备就绪后将 PR 标为可审查，向管理员提供当前提交的 `main-admin-approval` 运行链接。每次推送新提交后，检查最新一轮审批状态。
-4. 合入 `main` 前，由管理员 `dearadi1` 亲自在 GitHub Actions 的 **Review deployments** 中勾选 `main-approval` 并点击 **Approve and deploy**。即使本机登录了管理员账号，也不要代为批准或绕过审批。确认最新提交的审批和必需检查都已通过后，再通过原 PR 合并。
+3. 同一任务的后续修订继续推送到原分支，更新原 PR。准备就绪后自动将 PR 标为可审查。每次推送新提交后，检查最新提交的必需检查和部署状态。
+4. 本仓库的 `main-approval` 环境自动运行，无需管理员手动审批。确认本任务的最新提交已通过验证、必需检查和部署后，自动通过原 PR 合入 `main`，无需再次请求用户确认。检查失败时先排查并修复，不绕过分支保护。
 5. 每次确认 PR 已合入 `main` 后，自动执行 `git switch main` 和 `git pull --ff-only origin main`。同步成功后，删除该 PR 对应的本地任务分支和 `origin` 上的同名分支，再执行 `git fetch --prune origin` 清理失效的远程跟踪引用。已删除的分支直接跳过。若切换或同步失败，停止清理并说明原因。若分支有未合入的提交或无法确认合并状态，保留该分支并说明原因。
 
 ## 构建与验证
