@@ -1,0 +1,404 @@
+package tv.arclight.remote
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.SystemClock
+import androidx.compose.runtime.*
+import androidx.core.content.edit
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+import tv.arclight.Page
+import tv.arclight.R
+import tv.arclight.Theater
+import tv.arclight.data.*
+import tv.arclight.playback.Playback
+import java.io.InputStream
+
+internal val visitorActions = setOf(
+    "list", "search", "detail", "play", "add", "queue", "pause", "resume", "retry",
+    "jump", "seek", "speed", "volume", "episodes", "episode", "sources", "switch", "sync",
+)
+
+internal class RemoteHub(private val vm: Theater, private val scope: CoroutineScope) : RemoteHost {
+    private val app = vm.app
+    private val trust by lazy { app.getSharedPreferences("remote-phones", Context.MODE_PRIVATE) }
+    private fun trusted(key: String) = trust.getLong(key, 0) > System.currentTimeMillis()
+    override val access = RemoteAccess(SystemClock::elapsedRealtime, ::trusted) { key, grant ->
+        trust.edit {
+            if (grant) putLong(key, System.currentTimeMillis() + 30L * 86_400_000) else remove(key)
+        }
+    }
+    val plan = ViewingPlan(SystemClock::elapsedRealtime)
+    private val player = RemotePlayer(vm)
+    private val lifecycle = Mutex()
+    private var run: Job? = null
+    private var playNumber = 0
+    private var activeSites = emptyList<Site>()
+    private val clients = mutableMapOf<RemoteAccess.Peer, Pair<Int, RemoteCatalog>>()
+    private var previousLibrary: List<Bookmark>? = null
+    private var libraryVersion = 0L
+    private var queueVersion = 0L
+    private var previousQueue: List<RequestItem>? = null
+    private var previousCharts: List<ChartRow>? = null
+    private var chartsVersion = 0
+    private var warning = ""
+    private var warningNumber = 0L
+    private val importLock = Mutex()
+    var dialogKeys: ((String) -> Unit)? = null
+    var keys: ((String) -> Unit)? = null
+    var input: ((String) -> Unit)? = null
+
+    var panel by mutableStateOf(false)
+        private set
+    var address by mutableStateOf("")
+        private set
+    var ticket by mutableStateOf("")
+        private set
+    var seconds by mutableIntStateOf(0)
+        private set
+    var error by mutableStateOf("")
+        private set
+    var devices by mutableStateOf(emptyList<Device>())
+        private set
+    data class Device(val peer: RemoteAccess.Peer, val manager: Boolean, val trusted: Boolean, val online: Boolean)
+
+    private fun localIp(): String? {
+        if (!app.online) return null
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val net = cm.activeNetwork ?: return null
+        val cap = cm.getNetworkCapabilities(net) ?: return null
+        if (!cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return null
+        if (cap.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null
+        return cm.getLinkProperties(net)?.linkAddresses?.map { it.address }?.firstOrNull(::lanAddress)?.hostAddress
+    }
+
+    fun open() {
+        panel = true
+        if (address.isNotEmpty()) renew() else if (run == null) start()
+    }
+
+    fun dismiss() {
+        panel = false
+        access.hide()
+        ticket = ""
+    }
+    fun renew() {
+        if (panel && address.isNotBlank()) {
+            ticket = access.issue()
+            seconds = 120
+        }
+    }
+    fun grant(device: Device, grant: Boolean, keep: Boolean = false) {
+        access.grant(device.peer, grant, keep)
+        updateDevices()
+        if (grant) dismiss()
+    }
+    fun revoke(device: Device) {
+        access.disconnect(device.peer)
+        updateDevices()
+    }
+    fun forgetTrusted() {
+        trust.edit { clear() }
+        access.peers.forEach { access.grant(it, false) }
+        updateDevices()
+    }
+
+    private fun updateDevices() {
+        access.expire()
+        val peers = access.peers
+        clients.keys.toList().filter { it !in peers || clients[it]?.first != it.permissions }.forEach {
+            clients.remove(it)?.second?.scope?.cancel()
+        }
+        devices = peers.map { Device(it, it.manager, it.device.isNotEmpty() && trusted(it.device), it.online) }
+        if (ticket.isNotEmpty() && ticket != access.code) {
+            ticket = ""
+            if (access.deadline > 0L) {
+                dismiss()
+                peers.lastOrNull()?.let { vm.notify(it.name + " 已连接，可在「手机遥控」中管理") }
+            }
+        }
+        seconds = ((access.deadline - SystemClock.elapsedRealtime() + 999) / 1000).coerceAtLeast(0).toInt()
+    }
+
+    private fun start() {
+        error = ""
+        run = scope.launch(start = CoroutineStart.LAZY) {
+            var server: RemoteWire? = null
+            try {
+                val ip = withContext(Dispatchers.IO) { localIp() }
+                    ?: throw RemoteError("请连接家庭 Wi-Fi 或有线局域网后重试")
+                withContext(Dispatchers.IO) {
+                    lifecycle.withLock {
+                        val service = RemoteWire(this@RemoteHub, ip, 18968)
+                        server = service
+                        service.start()
+                    }
+                }
+                ensureActive()
+                address = requireNotNull(server).address
+                activeSites = vm.settings.active
+                renew()
+                var ticks = 0
+                while (isActive) {
+                    updateDevices()
+                    if (plan.consumeSleep(false)) sleepNow()
+                    if (++ticks % 8 == 0 && withContext(Dispatchers.IO) { localIp() } != ip)
+                        throw RemoteError("网络已改变，请重新开启手机遥控")
+                    delay(500)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Throwable) {
+                if (e is VirtualMachineError) throw e
+                error = (e as? RemoteError)?.reason ?: "遥控服务未能启动，请重试"
+                if (!panel) vm.notify(error)
+            } finally {
+                if (run === currentCoroutineContext()[Job]) clear()
+                withContext(NonCancellable + Dispatchers.IO) {
+                    lifecycle.withLock { server?.stop() }
+                }
+            }
+        }
+        run?.start()
+    }
+
+    private fun clear() {
+        run = null
+        playNumber++
+        access.clear()
+        clients.values.forEach { it.second.scope.cancel() }
+        clients.clear()
+        devices = emptyList()
+        address = ""
+        ticket = ""
+        plan.clear()
+        previousLibrary = null
+        previousQueue = null
+        previousCharts = null
+        warning = ""
+    }
+
+    fun stop() {
+        dismiss()
+        run?.cancel()
+        clear()
+    }
+
+    override fun asset(file: String): ByteArray? {
+        val resource = when (file) {
+            "cinema" -> R.drawable.thumb_cinema
+            "orbit" -> R.drawable.thumb_orbit
+            "forest" -> R.drawable.thumb_forest
+            "dawn" -> R.drawable.thumb_dawn
+            "rain" -> R.drawable.thumb_rain
+            "index.html", "connection.js", "remote.js", "remote.css" -> return app.assets.open("remote/$file").use { it.readBytes() }
+            else -> return null
+        }
+        return app.resources.openRawResource(resource).use { it.readBytes() }
+    }
+
+    private fun client(peer: RemoteAccess.Peer): RemoteCatalog {
+        if (activeSites != vm.settings.active) {
+            activeSites = vm.settings.active
+            clients.values.forEach { it.second.scope.cancel() }
+            clients.clear()
+            playNumber++
+            plan.clearQueue()
+            chartsVersion++
+        }
+        val old = clients[peer]
+        if (old != null && old.first == peer.permissions) return old.second
+        old?.second?.scope?.cancel()
+        return RemoteCatalog(vm, peer, CoroutineScope(scope.coroutineContext + SupervisorJob(run))).also {
+            clients[peer] = peer.permissions to it
+        }
+    }
+
+    override fun state(peer: RemoteAccess.Peer): JSONObject {
+        val user = client(peer)
+        if (previousLibrary !== vm.library.value) { previousLibrary = vm.library.value; libraryVersion++ }
+        if (previousQueue !== plan.items) { previousQueue = plan.items; queueVersion++ }
+        if (previousCharts !== vm.chartRows) { previousCharts = vm.chartRows; chartsVersion++ }
+        val settings = vm.settings
+        return json("name" to peer.name, "manager" to peer.manager, "page" to vm.page.label,
+            "catalog" to user.prefix, "panel" to panel, "player" to player.snapshot(user, peer.manager),
+            "charts" to vm.chartRows.array { it.chart.name }, "chartsVersion" to chartsVersion,
+            "sites" to settings.searchSites(SearchMode.MANUAL).size, "results" to user.revision,
+            "queue" to plan.items.size, "queueVersion" to queueVersion, "warning" to warning, "warningId" to warningNumber,
+            "manage" to if (peer.manager) json("library" to libraryVersion, "wall" to settings.wallpaper.id,
+                "trusted" to (peer.device.isNotEmpty() && trusted(peer.device)),
+                "undo" to settings.canUndo, "automatic" to settings.automatic, "reduced" to settings.reducedMotion,
+                "timer" to if (plan.atEnd) -1 else plan.remaining / 1000, "typing" to (input != null)) else null)
+    }
+
+    fun attach(c: Playback) { player.attach(c) }
+    fun detach(c: Playback) {
+        player.detach(c)
+        if (vm.page != Page.PLAYER) plan.timer(0)
+    }
+
+    private fun sleepNow() {
+        playNumber++
+        vm.leavePlayer()
+        vm.notify("已按定时结束播放")
+    }
+    suspend fun finished(c: Playback) {
+        if (player.current !== c || !c.ended) return
+        if (plan.consumeSleep(true)) return sleepNow()
+        val entry = plan.items.firstOrNull() ?: return
+        val request = ++playNumber
+        try {
+            val intent = entry.resolve(vm).viewing(vm)
+            if (player.current !== c || !c.ended || request != playNumber || plan.items.firstOrNull() !== entry) return
+            if (plan.consumeSleep(true)) return sleepNow()
+            plan.remove(entry.id)
+            vm.showRemote(intent)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            if (request == playNumber) {
+                warning = "待播影片无法打开，已保留在队列中"
+                warningNumber++
+                vm.notify(warning)
+            }
+        }
+    }
+
+    private fun checkPlaybackWindow() {
+        // A successful scan can precede the next UI refresh by one tick.
+        val justScanned = access.code.isEmpty() && access.deadline > 0L
+        requireRemote(!panel || justScanned, "请先在投影上收起扫码窗口")
+    }
+
+    private suspend fun prepare(caller: Caller, request: JSONObject, user: RemoteCatalog): JSONObject {
+        val play = request.getString("op") == "play"
+        val serial = if (play) ++playNumber else playNumber
+        val page = vm.page
+        val previous = vm.viewing
+        return user.select(caller, request) { choice ->
+            val intent = choice.viewing(vm)
+            caller.check()
+            requireRemote(user === client(caller.peer), "片源已更新，请重新选择")
+            if (play) {
+                checkPlaybackWindow()
+                requireRemote(serial == playNumber && previous === vm.viewing && page == vm.page, "播放请求已过期")
+                vm.showRemote(intent)
+                dismiss()
+            } else plan.add(choice.choice, choice.local, choice.position, caller.peer.name)
+        }
+    }
+
+    private fun stage(user: RemoteCatalog, preview: Preview): JSONObject {
+        user.preview = preview
+        user.previewSites = vm.settings.sites
+        user.previewId = secret()
+        return json("id" to user.previewId, "count" to preview.sites.size, "http" to preview.plainCount,
+            "ignored" to preview.ignored, "duplicate" to preview.duplicate,
+            "names" to preview.sites.filter { it.api.isHttps }.array { it.name.display() })
+    }
+    override suspend fun upload(caller: Caller, picture: Boolean, input: InputStream): JSONObject {
+        caller.check(true)
+        val user = client(caller.peer)
+        if (picture) {
+            app.wallpaper.choose(Wallpaper.DEVICE, beforeSave = {
+                withContext(Dispatchers.Main.immediate) { caller.check(true) }
+            }) { input }
+            return json("ok" to true)
+        }
+        val preview = withContext(Dispatchers.IO) { SiteParser.preview(input.readBounded()) }
+        caller.check(true)
+        return stage(user, preview)
+    }
+
+    override suspend fun cover(caller: Caller, id: String): ByteArray? {
+        caller.check()
+        return client(caller.peer).cover(id)
+    }
+
+    override suspend fun command(caller: Caller, message: JSONObject): JSONObject {
+        val op = message.getString("op")
+        caller.check(manager = op !in visitorActions)
+        val peer = caller.peer
+        val user = client(peer)
+        when (op) {
+            "sync" -> return state(peer)
+            "list" -> return user.list(message)
+            "search" -> user.search(message)
+            "play", "detail", "add" -> return prepare(caller, message, user)
+            "favorite" -> {
+                val key = message.getString("key")
+                requireRemote(user.item(key).film.siteKey != "internal", "测试片不支持收藏")
+                user.favorite(key, message.getBoolean("value"))
+            }
+            "remove" -> user.remove(message)
+            "queue" -> return json("items" to plan.items.array {
+                json("id" to it.id, "title" to it.film.title.display(), "episode" to it.label.display(), "by" to it.by)
+            })
+            "dequeue" -> plan.remove(message.getInt("item"))
+            "first" -> plan.first(message.getInt("item"))
+            "playItem" -> {
+                val entry = plan.get(message.getInt("item"))
+                val request = ++playNumber
+                val previous = vm.viewing
+                val page = vm.page
+                val intent = entry.resolve(vm).viewing(vm)
+                caller.check(true)
+                requireRemote(request == playNumber && previous === vm.viewing && page == vm.page, "播放请求已过期")
+                requireRemote(user === client(peer), "片源已变化，请刷新待播列表")
+                checkPlaybackWindow()
+                requireRemote(plan.get(entry.id) === entry, "待播列表已更新")
+                plan.remove(entry.id)
+                vm.showRemote(intent)
+                dismiss()
+            }
+            "key" -> {
+                requireRemote(!panel, "请先在投影上收起扫码窗口")
+                val send = dialogKeys ?: keys ?: throw RemoteError("弧光未在前台")
+                send(message.getString("key"))
+            }
+            "type" -> {
+                requireRemote(!panel, "请先在投影上收起扫码窗口")
+                val text = message.getString("text")
+                requireRemote(text.length <= 4096 && text.none { it.code < 32 }, "请输入单行文字")
+                val write = input ?: throw RemoteError("请先将焦点移到投影输入框")
+                write(text)
+            }
+            "automatic" -> app.sources.automatic(message.getBoolean("enabled"))
+            "reduced" -> app.sources.reducedMotion(message.getBoolean("enabled"))
+            "wall" -> {
+                val wall = Wallpaper.entries.singleOrNull { it.id == message.getString("wall") && it != Wallpaper.DEVICE }
+                    ?: throw RemoteError("请选择内置背景")
+                app.wallpaper.choose(wall, beforeSave = {
+                    withContext(Dispatchers.Main.immediate) { caller.check(true) }
+                })
+            }
+            "preview" -> {
+                val url = webUrl(message.getString("url"))
+                requireRemote(url?.isHttps == true, "请使用 HTTPS 地址，或直接选择文件")
+                val preview = app.network.importFrom(requireNotNull(url).toString(), false)
+                caller.check(true)
+                return stage(user, preview)
+            }
+            "apply", "undo" -> importLock.withLock {
+                caller.check(true)
+                requireRemote(user === client(peer), "片源已变化，请重新预览")
+                if (op == "apply") {
+                    val data = user.preview?.takeIf { user.previewId == message.getString("preview") }
+                        ?: throw RemoteError("请重新预览")
+                    requireRemote(vm.settings.sites == user.previewSites, "片源已变化，请重新预览")
+                    requireRemote(data.accepted(false).isNotEmpty(), "没有 HTTPS 片源")
+                    user.preview = null
+                    app.sources.replace(data, false)
+                } else {
+                    requireRemote(vm.settings.canUndo, "没有可撤销的导入")
+                    app.sources.undo()
+                }
+                plan.clearQueue()
+                vm.clearSearch()
+            }
+            else -> return player.handle(caller, user, message)
+        }
+        return json("ok" to true)
+    }
+}

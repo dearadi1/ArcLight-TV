@@ -71,6 +71,17 @@ fun EntryField(
         physicalText = input.take(max)
         change(physicalText)
     }
+    val hub = LocalRemote.current
+    val receive by rememberUpdatedState { text: String ->
+        keyboard?.hide()
+        editing = false
+        physicalInput(text)
+    }
+    if (hub != null && focused && LocalFront.current) DisposableEffect(hub) {
+        val writer: (String) -> Unit = { receive(it) }
+        hub.input = writer
+        onDispose { if (hub.input === writer) hub.input = null }
+    }
     // Some TV keyboards start voice capture as soon as a writable field gains focus.
     // Keep D-pad navigation separate from editing and still allow a physical keyboard.
     LaunchedEffect(editing) {
@@ -206,6 +217,8 @@ fun Sources(vm: Theater, settings: Settings) {
                 if (settings.allowHttp) vm.allowPlain(false) else mode = "plain"
             }
             SettingRow("减少动态效果", settings.reducedMotion) { vm.reduceMotion(!settings.reducedMotion) }
+            if (vm.app.online) Action("手机遥控", Mark.QR, Modifier.fillMaxWidth(), small = true, keepLabel = true,
+                chosen = vm.remote.address.isNotBlank(), onClick = vm.remote::open)
             WallpaperSetting(settings.wallpaper) { mode = "wallpaper" }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Action("声画测试", Mark.SCREEN, small = true, keepLabel = layout.compact) { vm.sample() }

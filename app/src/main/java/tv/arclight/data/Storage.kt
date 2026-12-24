@@ -216,6 +216,19 @@ abstract class Library {
     }
 
     @Transaction
+    open suspend fun removeSelected(rows: List<Bookmark>, history: Boolean) {
+        for (row in rows) {
+            if (history) {
+                if (row.updated > 0L) retire(row.key, row.label, row.updated)
+            } else {
+                val active = get(row.key) ?: continue
+                if (active.favorite) save(active.copy(favorite = false))
+            }
+        }
+        prune()
+    }
+
+    @Transaction
     open suspend fun progress(choice: Choice, position: Long, duration: Long, now: Long,
                               previous: Map<String, String> = emptyMap()) {
         // Retire an earlier source only after its replacement actually reached READY.

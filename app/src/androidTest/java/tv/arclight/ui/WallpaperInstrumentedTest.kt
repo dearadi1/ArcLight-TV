@@ -85,7 +85,8 @@ class WallpaperInstrumentedTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
-                    RemoteInput()
+                    // The preceding touch scenarios can leave a hybrid AVD in touch mode.
+                    RemoteInput(force = true)
                     Box(Modifier.focusRequester(rememberInitialFocus())) {
                         WallpaperSetting(Wallpaper.FOREST) { open.value = true }
                     }

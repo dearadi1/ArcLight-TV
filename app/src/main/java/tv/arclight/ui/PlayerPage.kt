@@ -61,8 +61,15 @@ internal class PlayerExitConfirmation {
 
 @Composable
 fun PlayerPage(vm: Theater, viewing: Viewing) {
+    key(viewing.instance) {
+        PlayerSession(vm, viewing)
+    }
+}
+
+@Composable
+private fun PlayerSession(vm: Theater, viewing: Viewing) {
     val scope = rememberCoroutineScope()
-    val c = remember(viewing) { Playback(vm, viewing, scope) }
+    val c = remember { Playback(vm, viewing, scope) }
     val view = LocalView.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val seeker = remember(c.choice) { SeekPreview() }
@@ -82,9 +89,11 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
         }
         lifecycle.addObserver(observer)
         c.start()
+        vm.remote.attach(c)
         onDispose {
             lifecycle.removeObserver(observer)
             view.keepScreenOn = original
+            vm.remote.detach(c)
             c.release()
         }
     }
@@ -95,7 +104,11 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
     val panes = remember(c.choice) { mutableStateListOf<PlayerPane>() }
     val pane = panes.lastOrNull()
     var restore by remember { mutableStateOf<PlayerPane?>(null) }
-    var crop by remember { mutableStateOf(false) }
+    if (c.ended) {
+        // Re-evaluate if another phone replaces the front item while its details are loading.
+        val plan = vm.remote.plan
+        LaunchedEffect(plan.items.firstOrNull()?.id, plan.atEnd) { vm.remote.finished(c) }
+    }
     val scrubbing = seeker.target != null
     // One captured key belongs to one episode even if the next starts before key-up.
     var capturedRight by remember { mutableStateOf(false) }
@@ -273,7 +286,7 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
             }
         }.focusRequester(root).focusable(!controls && pane == null), contentAlignment = Alignment.Center) {
         ContentFrame(player = c.player, modifier = Modifier.fillMaxSize(),
-            contentScale = if (crop) ContentScale.Crop else ContentScale.Fit)
+            contentScale = if (c.crop) ContentScale.Crop else ContentScale.Fit)
         AndroidView(factory = { SubtitleView(it).apply { setUserDefaultStyle(); setUserDefaultTextSize() } },
             modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = when {
                 !controls -> 10.dp
@@ -295,7 +308,8 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
                 else ExitTransition.None) {
             CompositionLocalProvider(LocalAutoFocus provides controls) {
                 PlayerControls(c, seeker, controls, Modifier.focusProperties { canFocus = controls },
-                    ::open, ::toggle, { activity++ }, exit = vm::leavePlayer)
+                    ::open, ::toggle, { activity++ }, exit = vm::leavePlayer,
+                    remote = if (vm.app.online) vm.remote::open else null)
             }
         }
         AnimatedVisibility(visibleState = seekState,
@@ -330,7 +344,7 @@ fun PlayerPage(vm: Theater, viewing: Viewing) {
         }, label = "player options") { showing ->
             if (showing != null) {
                 CompositionLocalProvider(LocalAutoFocus provides (showing == drawer), LocalFront provides (showing == drawer)) {
-                    PlaybackOptions(c, showing, crop, { crop = it }, restore, ::open, ::back, ::close)
+                    PlaybackOptions(c, showing, c.crop, { c.crop = it }, restore, ::open, ::back, ::close)
                 }
             } else Spacer(Modifier.fillMaxSize())
         }

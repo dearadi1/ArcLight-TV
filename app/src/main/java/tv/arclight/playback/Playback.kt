@@ -84,7 +84,11 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
         .setHandleAudioBecomingNoisy(true)
         .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
-    private val session = MediaSession.Builder(app, player).build()
+    // A replacement composition is created before Compose disposes the previous one.
+    private var session: MediaSession? = null
+    internal var crop by mutableStateOf(false)
+    internal var generation = 0
+        private set
 
     var choice by mutableStateOf(initial.choice)
         private set
@@ -183,6 +187,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
     }
 
     fun start() {
+        session = MediaSession.Builder(app, player).build()
         player.addListener(listener)
         load(initial.choice, initial.position, copy = initial.saved)
     }
@@ -196,6 +201,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
             hint("该集的本地缓存已不可用")
             return
         }
+        generation++
         prepared = false
         errorPending = false
         started = false
@@ -433,7 +439,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         val marks = options.marks.resolve(sourceMarks, length)
         return when (marks.at(player.currentPosition, length)) {
             SkipPart.INTRO -> SkipPart.INTRO.takeIf { !introUsed && player.isCurrentMediaItemSeekable }
-            SkipPart.CREDITS -> SkipPart.CREDITS.takeIf { !creditsUsed && usableNext() != null }
+            SkipPart.CREDITS -> SkipPart.CREDITS.takeIf { !creditsUsed && !vm.remote.plan.overrideCredits && usableNext() != null }
             null -> null
         }
     }
@@ -541,7 +547,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         tipJob?.cancel()
         marksJob?.cancel()
         player.removeListener(listener)
-        session.release()
+        session?.release()
         player.release()
         vm.offline.setWatching(false)
     }

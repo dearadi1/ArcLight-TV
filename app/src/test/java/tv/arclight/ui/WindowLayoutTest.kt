@@ -69,6 +69,15 @@ class WindowLayoutTest {
         }
     }
 
+    @Test fun qrAndSettingsLeaveFocusSpaceAcrossTheSingleRowThreshold() {
+        for (width in 600..800) {
+            val layout = WindowLayout(width.dp, 360.dp)
+            val spacing = if (layout.contentWidth < 664.dp) 4.dp else 9.dp
+            val side = 160.dp + spacing * 3
+            if (!layout.splitControls) assertTrue(layout.contentWidth >= 268.dp + (side + 11.dp) * 2)
+        }
+    }
+
     @Test fun tvAndLargeTabletKeepSingleRowTransportAndScaleUpTheGrid() {
         val tv = WindowLayout(960.dp, 540.dp)
         assertFalse(tv.compact)

@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        theater.remote.stop()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         launch.active = false
@@ -142,7 +147,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
     val layout = windowLayout()
     val richMotion = phoneMotion(motion && !vm.app.profile.limited && vm.page != Page.PLAYER)
     val wallpaperCovered = remember { mutableStateOf(false) }
-    CompositionLocalProvider(LocalDownload provides startDownload, LocalMotion provides motion,
+    CompositionLocalProvider(LocalRemote provides vm.remote, LocalDownload provides startDownload, LocalMotion provides motion,
         LocalWallpaperCovered provides wallpaperCovered,
         LocalLayout provides layout, LocalRichMotion provides richMotion,
         LocalTravel provides travel, LocalTabs provides tabs, LocalCardMenu provides cards,
@@ -151,6 +156,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
             vm.app.wallpaper.file(config?.wallpaperFile.orEmpty())
         },
         LocalArtSize provides displayArtSize()) {
+        BindPhoneKeys(vm)
         val shortcut = when {
             closing -> Modifier.onPreviewKeyEvent { true }
             config != null && !confirmExit -> Modifier.tabShortcut(vm.page)
@@ -257,6 +263,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                 CardMenuOverlay(cards)
             }
             if (intro != null) LaunchArtwork(intro, settings != null, Modifier.matchParentSize())
+            RemotePanel(vm.remote)
             if (confirmExit) {
                 // Only the folders named at the time of the prompt can be removed.
                 val folders = remember { vm.exitFolders() }

@@ -269,7 +269,7 @@ internal fun Tile(
     ) { content(focused) }
 }
 
-enum class Mark { HOME, SEARCH, HEART, SAVE, SITES, PLAY, PAUSE, PLUS, CHECK, MOVIE, TRASH, BACK, REFRESH, FOLDER, AUDIO, LIST, SWAP, NEXT, REWIND, FORWARD, CLOSE, LAYERS, CHEVRON, TUNE, MORE, ARROW, INFO, LIBRARY, CLOCK, LINK, ALL, GLOBE, SCREEN, EXIT, ADJUST }
+enum class Mark { HOME, SEARCH, HEART, SAVE, SITES, PLAY, PAUSE, PLUS, CHECK, MOVIE, TRASH, BACK, REFRESH, FOLDER, AUDIO, LIST, SWAP, NEXT, REWIND, FORWARD, CLOSE, LAYERS, CHEVRON, TUNE, MORE, ARROW, INFO, LIBRARY, CLOCK, LINK, ALL, GLOBE, SCREEN, EXIT, ADJUST, QR }
 
 @Composable
 fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
@@ -287,6 +287,11 @@ fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
                     moveTo(3f, 10f); lineTo(12f, 3f); lineTo(21f, 10f); lineTo(21f, 21f)
                     lineTo(15f, 21f); lineTo(15f, 15f); lineTo(9f, 15f); lineTo(9f, 21f); lineTo(3f, 21f); close()
                 })
+                Mark.QR -> {
+                    rect(3, 3, 6, 6); rect(15, 3, 6, 6); rect(3, 15, 6, 6)
+                    line(14, 14, 16, 14); line(16, 14, 16, 17); line(21, 14, 21, 16)
+                    line(14, 21, 17, 21); line(21, 20, 21, 21)
+                }
                 Mark.SEARCH -> { drawCircle(color, 7.2f, Offset(10.5f, 10.5f), style = stroke); line(16, 16, 21, 21) }
                 Mark.HEART -> outline(Path().apply {
                     moveTo(12f, 21f); cubicTo(-7f, 10f, 6f, -1f, 12f, 7f); cubicTo(18f, -1f, 31f, 10f, 12f, 21f); close()
@@ -442,8 +447,10 @@ fun Progress(fraction: Float, modifier: Modifier = Modifier, color: Color = Ink)
 fun Sheet(title: String, close: () -> Unit, width: Dp = 540.dp, content: @Composable ColumnScope.() -> Unit) {
     val motion = LocalMotion.current
     val layout = LocalLayout.current
+    val focusOnOpen = directionalInput()
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        RemoteInput()
+        RemoteInput(force = focusOnOpen)
+        BindPhoneKeys(dismiss = close)
         val reveal = remember { Animatable(if (motion) 0f else 1f) }
         LaunchedEffect(Unit) { if (motion) reveal.animateTo(1f, spring(dampingRatio = .86f, stiffness = 430f)) }
         Column(Modifier.safeDrawingPadding().padding(if (layout.compact) 10.dp else 0.dp)
