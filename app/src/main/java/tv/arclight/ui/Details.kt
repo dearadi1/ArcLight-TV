@@ -84,7 +84,7 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                     if (!local && saved?.completed == true) Action("在线播放", Mark.GLOBE, iconOnly = layout.narrow) { vm.play(choice, preferLocal = false) }
                     val savedFavorite = remember(library, film) { library.favoriteFor(film) }
                     val favorite = savedFavorite != null
-                    Action(if (favorite) "已收藏" else "收藏", if (favorite) Mark.CHECK else Mark.HEART, chosen = favorite, iconOnly = layout.narrow) {
+                    IconAction(if (favorite) "已收藏" else "收藏", if (favorite) Mark.LIKED else Mark.HEART) {
                         vm.favorite(savedFavorite?.film() ?: film, !favorite)
                     }
                     if (film.summary.isNotEmpty() || film.actors.isNotEmpty()) {

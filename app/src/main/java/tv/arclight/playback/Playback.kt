@@ -252,7 +252,12 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         tracks = Tracks.EMPTY
         captions = emptyList()
         size = ""
-        val source = app.videoSource(next, copy, initial.downloadsOnly, initial.demo)
+        val prefix = initial.previewBuffer?.takeIf { generation == 1 && copy == null && next == initial.choice }
+        if (prefix != null) scope.launch {
+            delay(20_000)
+            prefix.clear()
+        }
+        val source = app.videoSource(next, copy, initial.downloadsOnly, initial.demo, buffer = prefix)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         firstFramePending = true
@@ -566,6 +571,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
     }
 
     fun release() {
+        initial.previewBuffer?.clear()
         if (released) return
         released = true
         save()

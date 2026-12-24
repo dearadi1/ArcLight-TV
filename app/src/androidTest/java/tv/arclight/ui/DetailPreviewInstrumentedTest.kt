@@ -107,6 +107,107 @@ class DetailPreviewInstrumentedTest {
         return null
     }
 
+    private fun button(label: String): AccessibilityNodeInfo? {
+        fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (node.contentDescription?.toString() == label || node.text?.toString() == label) {
+                var result: AccessibilityNodeInfo? = node
+                while (result != null && !result.isClickable) result = result.parent
+                return result ?: node
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(::find)?.let { return it }
+            return null
+        }
+        return InstrumentationRegistry.getInstrumentation().uiAutomation.activeRoot()?.let(::find)
+    }
+
+    private fun tap(label: String) = until { button(label)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
+
+    @Test fun favoriteIsAFixedHeartAndPlaybackReusesVisiblePreviewBytes() = runBlocking<Unit> {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        val ins = InstrumentationRegistry.getInstrumentation()
+        val app = ins.targetContext.applicationContext as ArcLightApp
+        val prefs = app.sources.state.filterNotNull().first()
+        assumeTrue(prefs.sites.all { it.api.host == "127.0.0.1" } && app.library.all().first().isEmpty())
+        val films = listOf("warm/clip/index.m3u8", "warm/short.mp4", "clip/index.m3u8").map { path ->
+            val id = UUID.randomUUID().toString()
+            Film("alpha", "样片", id, "测试信号", "2026", "电影",
+                lines = listOf(Line("样片", listOf(Episode("正片", "$base/$path?test=$id")))))
+        }
+        try {
+            if (!prefs.allowHttp) {
+                app.sources.allowHttp(true)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { it.allowHttp } }
+            }
+            for ((index, film) in films.withIndex()) {
+                val choice = Choice(film, 0, 0)
+                val position = if (index == 1) 3_000L else 0L
+                if (position > 0L) app.library.progress(choice, position, 48_000L, 1L)
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    lateinit var vm: Theater
+                    scenario.onActivity {
+                        window = it.window
+                        vm = ViewModelProvider(it)[Theater::class.java]
+                        vm.select(choice)
+                        vm.open(Page.DETAIL)
+                    }
+                    until(12_000) { vm.detailPreview?.shown == true }
+                    if (index == 0) {
+                        val favorite = "收藏"
+                        val checked = "已收藏"
+                        fun bounds(label: String) = android.graphics.Rect().also {
+                            requireNotNull(button(label)).getBoundsInScreen(it)
+                        }
+                        until { button(favorite) != null }
+                        val initial = bounds(favorite)
+                        ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                        until { button(favorite)?.performAction(AccessibilityNodeInfo.ACTION_FOCUS) == true ||
+                            button(favorite)?.isFocused == true }
+                        SystemClock.sleep(300)
+                        val focused = bounds(favorite)
+                        assertTrue("The heart cannot expand a label", focused.width() <= focused.height() + 2)
+                        assertTrue(focused.width() < initial.width() * 1.15)
+                        tap(favorite)
+                        until { button(checked) != null }
+                        fun red(): Boolean {
+                            val rect = bounds(checked)
+                            val image = ins.uiAutomation.takeScreenshot()
+                            val pixel = image.getPixel(rect.centerX(), rect.centerY())
+                            image.recycle()
+                            return Color.red(pixel) > 180 && Color.red(pixel) - Color.green(pixel) > 95
+                        }
+                        until { red() }
+                        tap(checked)
+                        until { button(favorite) != null }
+                        assertNull(app.library.get(film.key))
+                    }
+                    val active = requireNotNull(vm.detailPreview)
+                    scenario.onActivity {
+                        assertNull(active.handoff(choice, position + 1))
+                        assertNull(active.handoff(choice.copy(film = film.copy(vodId = "other")), position))
+                    }
+                    tap(if (position == 0L) "播放" else "续播 ${duration(position)}")
+                    until(12_000) { vm.page == Page.PLAYER && button(VIDEO_NOTICE) != null }
+                    val intent = checkNotNull(vm.viewing)
+                    assertEquals(position, intent.position)
+                    if (index == 2) assertNull("Respect no-store on media segments", intent.previewBuffer)
+                    else assertTrue("The player should use preview media", (intent.previewBuffer?.reused ?: 0L) > 0)
+                    assertTrue(active.finished)
+                    scenario.onActivity { vm.leavePlayer() }
+                    until { vm.page == Page.DETAIL && button("收藏") != null }
+                }
+            }
+        } finally {
+            for (film in films) {
+                app.library.get(film.key)?.let { app.library.forget(it) }
+                app.library.setFavorite(film, false)
+            }
+            if (!prefs.allowHttp) {
+                app.sources.allowHttp(false)
+                withTimeout(3500) { app.sources.state.filterNotNull().first { !it.allowHttp } }
+            }
+        }
+    }
+
     @Test fun detailSheetsKeepTheSameMovingPreview() = runBlocking<Unit> {
         assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -142,20 +243,9 @@ class DetailPreviewInstrumentedTest {
                     }
                     return value
                 }
-                fun open(label: String) {
-                    fun click(node: AccessibilityNodeInfo): Boolean {
-                        if (node.contentDescription?.toString() == label || node.text?.toString() == label) {
-                            var button: AccessibilityNodeInfo? = node
-                            while (button != null && !button.isClickable) button = button.parent
-                            return button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-                        }
-                        return (0 until node.childCount).any { i -> node.getChild(i)?.let(::click) == true }
-                    }
-                    until { instrumentation.uiAutomation.activeRoot()?.let(::click) == true }
-                }
                 for (label in listOf("影片简介", "下载", "样片   ·   换源")) {
                     val before = timestamp()
-                    open(label)
+                    tap(label)
                     until { !window.decorView.hasWindowFocus() }
                     until { timestamp() > before }
                     val during = timestamp()

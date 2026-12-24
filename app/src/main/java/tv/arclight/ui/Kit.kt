@@ -271,7 +271,7 @@ internal fun Tile(
     ) { content(focused) }
 }
 
-enum class Mark { HOME, SEARCH, HEART, SAVE, SITES, PLAY, PAUSE, PLUS, CHECK, MOVIE, TRASH, BACK, REFRESH, FOLDER, AUDIO, LIST, SWAP, NEXT, REWIND, FORWARD, CLOSE, LAYERS, CHEVRON, TUNE, MORE, ARROW, INFO, LIBRARY, CLOCK, LINK, ALL, GLOBE, SCREEN, EXIT, ADJUST, QR, EXPORT, SHARE, QUEUE, TOP }
+enum class Mark { HOME, SEARCH, HEART, LIKED, SAVE, SITES, PLAY, PAUSE, PLUS, CHECK, MOVIE, TRASH, BACK, REFRESH, FOLDER, AUDIO, LIST, SWAP, NEXT, REWIND, FORWARD, CLOSE, LAYERS, CHEVRON, TUNE, MORE, ARROW, INFO, LIBRARY, CLOCK, LINK, ALL, GLOBE, SCREEN, EXIT, ADJUST, QR, EXPORT, SHARE, QUEUE, TOP }
 
 @Composable
 fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
@@ -295,9 +295,12 @@ fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
                     line(14, 21, 17, 21); line(21, 20, 21, 21)
                 }
                 Mark.SEARCH -> { drawCircle(color, 7.2f, Offset(10.5f, 10.5f), style = stroke); line(16, 16, 21, 21) }
-                Mark.HEART -> outline(Path().apply {
-                    moveTo(12f, 21f); cubicTo(-7f, 10f, 6f, -1f, 12f, 7f); cubicTo(18f, -1f, 31f, 10f, 12f, 21f); close()
-                })
+                Mark.HEART, Mark.LIKED -> {
+                    val heart = Path().apply {
+                        moveTo(12f, 21f); cubicTo(-7f, 10f, 6f, -1f, 12f, 7f); cubicTo(18f, -1f, 31f, 10f, 12f, 21f); close()
+                    }
+                    if (kind == Mark.LIKED) drawPath(heart, color) else outline(heart)
+                }
                 Mark.SAVE -> {
                     line(12, 3, 12, 15); line(7, 10, 12, 15); line(12, 15, 17, 10)
                     line(3, 16, 3, 20); line(3, 20, 21, 20); line(21, 20, 21, 16)
@@ -416,6 +419,7 @@ fun Action(
         radius = height / 2, color = bg, focusColor = Ink, zoom = if (icon) 1.063f else 1.035f,
         outline = false, reflective = true, click = onClick) { focused ->
         val tint = when {
+            mark == Mark.LIKED -> if (focused) Color(0xFFE32B4D) else Color(0xFFFF506D)
             focused -> if (caution) Color(0xFF982713) else OnLight
             caution -> Warn
             else -> Ink

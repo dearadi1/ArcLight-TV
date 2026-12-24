@@ -33,6 +33,8 @@ import tv.arclight.download.WatchedFolder
 import tv.arclight.download.folderKey
 import tv.arclight.download.playbackCopy
 import tv.arclight.download.localSelection
+import tv.arclight.playback.DetailPreview
+import tv.arclight.playback.PreviewBuffer
 import tv.arclight.remote.Pick
 import tv.arclight.remote.RemoteError
 import tv.arclight.remote.Selection
@@ -51,6 +53,7 @@ data class Viewing(
     val demo: Boolean = false, val downloadsOnly: Boolean = false,
 ) {
     internal val instance = Any()
+    internal var previewBuffer: PreviewBuffer? = null
 }
 
 data class SearchState(
@@ -76,6 +79,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
     val app = application as ArcLightApp
     val sources = app.sources.state
     val settings get() = sources.value ?: Settings()
+    internal var detailPreview: DetailPreview? = null
     val library = app.library.all().onStart { app.library.trimHistory() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val offline = app.offline
@@ -525,7 +529,9 @@ class Theater(application: Application) : AndroidViewModel(application) {
         if (copy != null && !copy.playable) return notify(WAIT_FOR_DOWNLOAD)
         if (downloadDetail && copy == null) return notify("本地缓存已变更，请重新选集")
         val pos = library.value.firstOrNull { it.key == choice.film.key }?.positionFor(choice) ?: 0L
-        show(Viewing(choice, pos, copy, downloadsOnly = downloadDetail))
+        val intent = Viewing(choice, pos, copy, downloadsOnly = downloadDetail)
+        if (page == Page.DETAIL && copy == null) intent.previewBuffer = detailPreview?.handoff(choice, pos)
+        show(intent)
     }
 
     fun playSaved(selected: SavedItem) {

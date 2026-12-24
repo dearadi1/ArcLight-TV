@@ -39,12 +39,20 @@ private object PreviewLoads : DefaultLoadErrorHandlingPolicy(0) {
  * A missing local segment can never open the provider URL as a fallback. */
 internal fun ArcLightApp.videoSource(
     choice: Choice, saved: SavedItem?, localOnly: Boolean, demo: Boolean = false, preview: Boolean = false,
+    buffer: PreviewBuffer? = null,
 ): MediaSource {
     check(!localOnly || saved != null)
     val source = when {
         saved != null -> DefaultMediaSourceFactory(offline.playback(saved))
         demo -> DefaultMediaSourceFactory(DefaultDataSource.Factory(this))
-        else -> DefaultMediaSourceFactory(online(choice.film.siteKey))
+        else -> {
+            val upstream = online(choice.film.siteKey)
+            DefaultMediaSourceFactory(when {
+                buffer == null -> upstream
+                preview -> buffer.capture(upstream)
+                else -> buffer.replay(upstream)
+            })
+        }
     }
     // An automatically started preview can quietly return to the still.
     // Reserve retries and line changes for deliberate, full-screen playback.
