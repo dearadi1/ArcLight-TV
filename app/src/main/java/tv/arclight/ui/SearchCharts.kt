@@ -20,6 +20,7 @@ private val chartOrder = listOf(Chart.MOVIES, Chart.SERIES, Chart.ACCLAIMED)
 internal fun SearchCharts(
     rows: List<ChartRow>, loading: Boolean, siteCount: Int,
     artwork: (Subject) -> Film?, explore: (Subject) -> Unit,
+    options: ((Subject) -> List<CardOption>)? = null,
 ) {
     val layout = LocalLayout.current
     val available = remember(rows) {
@@ -43,7 +44,7 @@ internal fun SearchCharts(
             contentPadding = PaddingValues(6.dp, 6.dp, 6.dp, 24.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(current.items, key = { _, entry -> entry.id }) { index, entry ->
-                ChartTicket(index + 1, entry, artwork(entry)) { explore(entry) }
+                ChartTicket(index + 1, entry, artwork(entry), options?.let { { it(entry) } }) { explore(entry) }
             }
         }
     }
@@ -85,11 +86,11 @@ internal fun SearchCharts(
 }
 
 @Composable
-private fun ChartTicket(rank: Int, entry: Subject, film: Film?, onClick: () -> Unit) {
+private fun ChartTicket(rank: Int, entry: Subject, film: Film?, options: (() -> List<CardOption>)?, onClick: () -> Unit) {
     val tint = if (rank <= 3) Star else Accent
     Tile(Modifier.fillMaxWidth().height(if (LocalLayout.current.short) 62.dp else 76.dp),
         radius = 13.dp, color = GlassCardFill, focusColor = GlassCardFocus.copy(alpha = .84f),
-        zoom = 1.03f, reflective = true, click = onClick) { focused ->
+        zoom = 1.03f, reflective = true, options = options, click = onClick) { focused ->
         HighlightFilm(film, focused, entry)
         Row(Modifier.fillMaxSize().padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(53.dp).fillMaxHeight().background(

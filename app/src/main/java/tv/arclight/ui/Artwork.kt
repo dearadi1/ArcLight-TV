@@ -115,7 +115,10 @@ internal fun OriginalPoster(
 }
 
 @Composable
-internal fun Cover(film: Film, modifier: Modifier, showTitle: Boolean = true) {
+internal fun Cover(
+    film: Film, modifier: Modifier, showTitle: Boolean = true, localOnly: Boolean = false,
+    alignment: Alignment = Alignment.Center,
+) {
     val palette = listOf(0xFF315A79, 0xFF624F7B, 0xFF376055, 0xFF865145, 0xFF505687, 0xFF70475D)
     val color = Color(palette[Math.floorMod(film.title.hashCode(), palette.size)])
     Box(modifier.background(color), contentAlignment = Alignment.Center) {
@@ -126,7 +129,7 @@ internal fun Cover(film: Film, modifier: Modifier, showTitle: Boolean = true) {
         if (showTitle) {
             Label(film.title, 17, Ink, true, 3, Modifier.align(Alignment.CenterStart).padding(horizontal = 12.dp))
         }
-        OriginalPoster(film.poster, Modifier.matchParentSize())
+        OriginalPoster(film.poster, Modifier.matchParentSize(), localOnly = localOnly, alignment = alignment)
     }
 }
 

@@ -1,10 +1,14 @@
 package tv.arclight.remote
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import tv.arclight.data.Choice
 import tv.arclight.data.Film
+
+internal enum class AfterEpisode { PAUSE, QUEUE, SERIES, STOP }
 
 /** Queue entries retain the exact requested edition and label, not a possibly expiring media URL. */
 internal class RequestItem(
@@ -24,17 +28,32 @@ internal class ViewingPlan(private val now: () -> Long) {
     var items by mutableStateOf(emptyList<RequestItem>())
         private set
     private var nextId = 0
-    var atEnd by mutableStateOf(false)
+    var minutes by mutableIntStateOf(0)
         private set
-    var deadline by mutableStateOf(0L)
+    val atEnd get() = minutes == -1
+    var deadline by mutableLongStateOf(0L)
         private set
-    val overrideCredits get() = atEnd || items.isNotEmpty()
     val remaining get() = (deadline - now()).coerceAtLeast(0)
+
+    // Both the credits shortcut and the natural end must choose the same successor.
+    fun afterEpisode(hasNext: Boolean, seriesFirst: Boolean): AfterEpisode = when {
+        atEnd || minutes > 0 && remaining == 0L -> AfterEpisode.PAUSE
+        items.isNotEmpty() && !(seriesFirst && hasNext) -> AfterEpisode.QUEUE
+        hasNext -> AfterEpisode.SERIES
+        else -> AfterEpisode.STOP
+    }
+
+    fun started(choice: Choice) {
+        val played = items.firstOrNull { it.matches(choice) } ?: return
+        items = items - played
+    }
+
+    private fun RequestItem.matches(choice: Choice) = film.key == choice.film.key && label == choice.episode.label
 
     fun add(choice: Choice, local: Boolean, position: Long, by: String) {
         requireRemote(items.size < 50, "待播列表已满")
-        requireRemote(items.none { it.film.key == choice.film.key && it.label == choice.episode.label }, "已在待播列表")
-        items = items + RequestItem(++nextId, choice.film.copy(lines = emptyList(), summary = "", poster = "", backdrop = ""),
+        requireRemote(items.none { it.matches(choice) }, "已在待播列表")
+        items = items + RequestItem(++nextId, choice.film.copy(lines = emptyList(), summary = "", backdrop = ""),
             choice.track.name, choice.episode.label, local, position, by)
     }
     fun get(id: Int) = items.firstOrNull { it.id == id } ?: throw RemoteError("待播列表已更新")
@@ -45,7 +64,7 @@ internal class ViewingPlan(private val now: () -> Long) {
     }
     fun timer(minutes: Int) {
         requireRemote(minutes in listOf(-1, 0, 30, 60, 90), "无效定时")
-        atEnd = minutes == -1
+        this.minutes = minutes
         deadline = if (minutes > 0) now() + minutes * 60_000L else 0L
     }
     fun consumeSleep(ended: Boolean): Boolean {

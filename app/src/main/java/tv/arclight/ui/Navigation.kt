@@ -179,23 +179,32 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
     val width = layout.tabWidth
     val room = 39.dp
     val phone = remember { FocusRequester() }
+    val queue = remember { FocusRequester() }
     val showPhone = vm.app.online && layout.headerQr
+    val showClock = !layout.headerQr || layout.contentWidth >= 628.dp
     val color by animateColorAsState(if (nav.focused == vm.page) Ink else Color(0x47FFFFFF),
         if (motion) tween(105) else snap(), label = "focus material")
     Box(Modifier.fillMaxWidth().safeDrawingPadding().height(layout.header).padding(horizontal = Edge)) {
         Row(Modifier.fillMaxSize().graphicsLayer { alpha = if (layout.width < 515.dp) 0f else 1f }, verticalAlignment = Alignment.CenterVertically) {
             Wordmark(Modifier.weight(1f), intro)
-            if (items.any { it.state == Download.STATE_DOWNLOADING }) {
+            if (layout.contentWidth >= 692.dp && items.any { it.state == Download.STATE_DOWNLOADING }) {
                 Symbol(Mark.SAVE, Ink, 17.dp)
                 Spacer(Modifier.width(12.dp))
             }
-            if (showPhone) {
+            if (layout.headerQr) {
                 // Android can query the outgoing focus tree after the player has become vm.page.
                 val returnTab = nav.tab(tabs[current].first)
-                RemoteQrAction(vm.remote, Modifier.focusRequester(phone).focusProperties { left = returnTab })
-                Spacer(Modifier.width(12.dp))
+                if (showPhone) {
+                    RemoteQrAction(vm.remote, Modifier.focusRequester(phone).focusProperties { left = returnTab; right = queue })
+                    Spacer(Modifier.width(9.dp))
+                }
+                QueueAction(vm, Modifier.focusRequester(queue).focusProperties {
+                    left = if (showPhone) phone else returnTab
+                    right = FocusRequester.Cancel
+                })
+                if (showClock) Spacer(Modifier.width(12.dp))
             }
-            Label(wallTime(), 17, Ink, true, spacing = .45f)
+            if (showClock) Label(wallTime(), 17, Ink, true, spacing = .45f)
         }
         Box(Modifier.align(Alignment.Center)
             .glass(fill = Color(0xA614161D)).padding(4.dp).height(if (layout.narrow) 42.dp else 38.dp)) {
@@ -209,7 +218,7 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
                     else -> return@onPreviewKeyEvent false
                 }
                 if (event.type == KeyEventType.KeyDown) {
-                    if (showPhone && step == 1 && vm.page == Page.SITES) phone.requestFocus()
+                    if (layout.headerQr && step == 1 && vm.page == Page.SITES) (if (showPhone) phone else queue).requestFocus()
                     else nav.move(vm.page, step, { nav.tab(it).requestFocus() }, vm::open)
                 }
                 true
@@ -270,12 +279,16 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
             .height(layout.header)
             .padding(horizontal = Edge), verticalAlignment = Alignment.CenterVertically) {
             Wordmark(Modifier.weight(1f), intro)
-            if (downloading) {
+            if (downloading && layout.contentWidth >= 298.dp) {
                 Symbol(Mark.SAVE, Accent, 17.dp)
                 Spacer(Modifier.width(10.dp))
             }
             if (vm.app.online && layout.headerQr) {
                 RemoteQrAction(vm.remote)
+                Spacer(Modifier.width(10.dp))
+            }
+            if (layout.headerQr) {
+                QueueAction(vm)
                 Spacer(Modifier.width(10.dp))
             }
             Label(wallTime(), 16, Ink, true, spacing = .45f)

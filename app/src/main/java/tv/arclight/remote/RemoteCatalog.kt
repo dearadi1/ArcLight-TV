@@ -43,6 +43,31 @@ internal suspend fun RequestItem.resolve(vm: Theater): Selection {
     return Selection(choice, position, local)
 }
 
+internal class VersionChoices(val title: String, val films: List<Film>) : Exception()
+
+/** The device and authorized browsers use the same edition, saved episode and offline rules. */
+internal suspend fun Pick.resolve(vm: Theater, personal: Boolean): Selection {
+    val bookmark = if (personal && mark != null) vm.library.value.firstOrNull { it.key == mark.key } else null
+    if (bookmark != null) {
+        val entries = vm.offline.snapshot()
+        entries.playbackCopy(bookmark)?.let { copy ->
+            requireRemote(copy.playable, WAIT_FOR_DOWNLOAD)
+            val choice = entries.localSelection(bookmark, copy)
+            return Selection(choice, bookmark.positionFor(choice), true)
+        }
+    }
+    val details = if (subject != null) {
+        val match = vm.lookup.resolve(subject, vm.artworkFor(subject))
+        match.selected ?: throw VersionChoices(subject.title, match.choices)
+    } else vm.app.network.details(film)
+    val saved = if (personal) vm.app.library.get(details.key) else null
+    // Some sources only supply artwork on the search card or saved bookmark.
+    val poster = film.poster.takeIf { film.key == details.key && it.isNotEmpty() } ?: saved?.poster.orEmpty()
+    val edition = if (details.poster.isBlank() && poster.isNotEmpty()) details.copy(poster = poster) else details
+    val choice = saved?.restore(edition) ?: Choice(edition, 0, 0)
+    return Selection(choice, saved?.positionFor(choice) ?: 0L, false)
+}
+
 /** IDs belong to one browser and one permission level. Neither provider keys, play URLs,
  * raw image addresses nor the TV's search state cross the wire. */
 internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAccess.Peer, val scope: CoroutineScope) {
@@ -174,27 +199,6 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
         app.library.removeSelected(marks, request.getBoolean("history"))
     }
 
-    private suspend fun resolve(row: Pick): Selection {
-        val bookmark = mark(row)
-        if (row.mark != null && bookmark != null) {
-            val entries = vm.offline.snapshot()
-            entries.playbackCopy(bookmark)?.let { copy ->
-                requireRemote(copy.playable, WAIT_FOR_DOWNLOAD)
-                val choice = entries.localSelection(bookmark, copy)
-                return Selection(choice, bookmark.positionFor(choice), true)
-            }
-        }
-        val details = if (row.subject != null) {
-            val subject = row.subject
-            val match = vm.lookup.resolve(subject, vm.artworkFor(subject))
-            match.selected ?: throw Choices(subject.title, match.choices)
-        } else app.network.details(row.film)
-        val saved = if (peer.manager) app.library.get(details.key) else null
-        val choice = saved?.restore(details) ?: Choice(details, 0, 0)
-        return Selection(choice, saved?.positionFor(choice) ?: 0L, false)
-    }
-    private class Choices(val title: String, val films: List<Film>) : Exception()
-
     suspend fun select(caller: Caller, request: JSONObject, selected: suspend (Selection) -> Unit): JSONObject {
         val id = request.getString("key")
         val row = item(id)
@@ -202,8 +206,8 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
         // A later one-tap play must read the latest bookmark, even for the same title.
         val initial = try {
             opened?.takeIf { request.has("line") && it.first == id && now - openedTime < 120_000 }
-                ?.second ?: resolve(row)
-        } catch (options: Choices) {
+                ?.second ?: row.resolve(vm, personal = peer.manager)
+        } catch (options: VersionChoices) {
             caller.check()
             if (options.films.isEmpty()) return json("search" to options.title.display())
             return json("choices" to options.films.take(30).array { describe(Pick(it)) })

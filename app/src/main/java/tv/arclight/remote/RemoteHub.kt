@@ -47,7 +47,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     private val lifecycle = Mutex()
     private var run: Job? = null
     private var playNumber = 0
-    private var activeSites = emptyList<Site>()
+    private var activeSites: List<Site>? = null
     private val clients = mutableMapOf<RemoteAccess.Peer, Pair<Int, RemoteCatalog>>()
     private var previousLibrary: List<Bookmark>? = null
     private var libraryVersion = 0L
@@ -185,12 +185,11 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
                 }
                 ensureActive()
                 address = requireNotNull(server).address
-                activeSites = vm.settings.active
+                syncSites()
                 renew()
                 var ticks = 0
                 while (isActive) {
                     updateDevices()
-                    if (plan.consumeSleep(false)) sleepNow()
                     if (++ticks % 8 == 0 && withContext(Dispatchers.IO) { localIp() } != ip)
                         throw RemoteError("网络已改变，请重新开启手机遥控")
                     delay(500)
@@ -220,7 +219,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         devices = emptyList()
         address = ""
         ticket = ""
-        plan.clear()
+        // The queue and sleep timer belong to the player, independently of LAN service lifetime.
         previousLibrary = null
         previousQueue = null
         previousCharts = null
@@ -246,15 +245,19 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         return app.resources.openRawResource(resource).use { it.readBytes() }
     }
 
+    fun syncSites() {
+        val sites = vm.settings.active
+        if (activeSites == sites) return
+        if (activeSites != null) plan.clearQueue()
+        activeSites = sites
+        clients.values.forEach { it.second.scope.cancel() }
+        clients.clear()
+        playNumber++
+        chartsVersion++
+    }
+
     private fun client(peer: RemoteAccess.Peer): RemoteCatalog {
-        if (activeSites != vm.settings.active) {
-            activeSites = vm.settings.active
-            clients.values.forEach { it.second.scope.cancel() }
-            clients.clear()
-            playNumber++
-            plan.clearQueue()
-            chartsVersion++
-        }
+        syncSites()
         val old = clients[peer]
         if (old != null && old.first == peer.permissions) return old.second
         old?.second?.scope?.cancel()
@@ -286,20 +289,41 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         if (vm.page != Page.PLAYER) plan.timer(0)
     }
 
-    private fun sleepNow() {
+    fun sleepIfDue(c: Playback): Boolean {
+        if (player.current !== c || !plan.consumeSleep(c.ended)) return false
         playNumber++
-        vm.leavePlayer()
-        vm.notify("已按定时结束播放")
+        c.pauseForSleep()
+        vm.notify("已按定时暂停播放")
+        return true
     }
+
+    suspend fun playQueued(entry: RequestItem, validate: () -> Unit = {}) {
+        val request = ++playNumber
+        val previous = vm.viewing
+        val page = vm.page
+        val intent = entry.resolve(vm).viewing(vm)
+        currentCoroutineContext().ensureActive()
+        validate()
+        requireRemote(request == playNumber && previous === vm.viewing && page == vm.page, "播放请求已过期")
+        checkPlaybackWindow()
+        requireRemote(plan.get(entry.id) === entry, "待播列表已更新")
+        plan.remove(entry.id)
+        vm.showRemote(intent)
+        dismiss()
+    }
+
     suspend fun finished(c: Playback) {
-        if (player.current !== c || !c.ended) return
-        if (plan.consumeSleep(true)) return sleepNow()
+        if (player.current !== c || !c.ended || c.sleepPaused || sleepIfDue(c)) return
+        if (c.afterEpisode == AfterEpisode.SERIES) return c.continueSeries()
         val entry = plan.items.firstOrNull() ?: return
         val request = ++playNumber
+        val generation = c.generation
         try {
             val intent = entry.resolve(vm).viewing(vm)
-            if (player.current !== c || !c.ended || request != playNumber || plan.items.firstOrNull() !== entry) return
-            if (plan.consumeSleep(true)) return sleepNow()
+            currentCoroutineContext().ensureActive()
+            if (player.current !== c || !c.ended || c.generation != generation || c.sleepPaused ||
+                request != playNumber || plan.items.firstOrNull() !== entry) return
+            if (sleepIfDue(c) || c.afterEpisode != AfterEpisode.QUEUE) return
             plan.remove(entry.id)
             vm.showRemote(intent)
         } catch (e: CancellationException) { throw e }
@@ -310,6 +334,14 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
                 vm.notify(warning)
             }
         }
+    }
+
+    fun enqueue(selection: Selection, by: String) {
+        val active = player.current?.takeUnless { it.ended }?.choice
+        val choice = selection.choice
+        requireRemote(active == null || active.film.key != choice.film.key ||
+            active.episode.label != choice.episode.label, "这一集正在播放")
+        plan.add(choice, selection.local, selection.position, by)
     }
 
     private fun checkPlaybackWindow() {
@@ -332,7 +364,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
                 requireRemote(serial == playNumber && previous === vm.viewing && page == vm.page, "播放请求已过期")
                 vm.showRemote(intent)
                 dismiss()
-            } else plan.add(choice.choice, choice.local, choice.position, caller.peer.name)
+            } else enqueue(choice, caller.peer.name)
         }
     }
 
@@ -379,25 +411,19 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
                 user.favorite(key, message.getBoolean("value"))
             }
             "remove" -> user.remove(message)
-            "queue" -> return json("items" to plan.items.array {
-                json("id" to it.id, "title" to it.film.title.display(), "episode" to it.label.display(), "by" to it.by)
-            })
+            "queue" -> {
+                val current = player.current?.choice?.takeIf { it.track.episodes.size > 1 }
+                val groups = mutableMapOf<String, Int>()
+                return json("items" to plan.items.array {
+                    json("id" to it.id, "title" to it.film.title.display(), "episode" to it.label.display(), "by" to it.by,
+                        "group" to groups.getOrPut(it.film.key) { it.id }, "current" to (current?.film?.key == it.film.key))
+                })
+            }
             "dequeue" -> plan.remove(message.getInt("item"))
             "first" -> plan.first(message.getInt("item"))
-            "playItem" -> {
-                val entry = plan.get(message.getInt("item"))
-                val request = ++playNumber
-                val previous = vm.viewing
-                val page = vm.page
-                val intent = entry.resolve(vm).viewing(vm)
+            "playItem" -> playQueued(plan.get(message.getInt("item"))) {
                 caller.check(true)
-                requireRemote(request == playNumber && previous === vm.viewing && page == vm.page, "播放请求已过期")
                 requireRemote(user === client(peer), "片源已变化，请刷新待播列表")
-                checkPlaybackWindow()
-                requireRemote(plan.get(entry.id) === entry, "待播列表已更新")
-                plan.remove(entry.id)
-                vm.showRemote(intent)
-                dismiss()
             }
             "key" -> {
                 requireRemote(!panel, "请先在投影上收起扫码窗口")

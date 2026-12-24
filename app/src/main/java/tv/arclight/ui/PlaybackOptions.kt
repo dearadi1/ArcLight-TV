@@ -27,7 +27,8 @@ import java.util.Locale
 internal enum class PlayerPane(val title: String, val type: Int = C.TRACK_TYPE_UNKNOWN) {
     SETTINGS("播放设置"), SPEED("播放速度"), ASPECT("画面比例"), AUDIO("音轨", C.TRACK_TYPE_AUDIO),
     SUBTITLES("字幕", C.TRACK_TYPE_TEXT), QUALITY("画质", C.TRACK_TYPE_VIDEO),
-    SKIP("片头与片尾"), INFO("播放信息"), EPISODES("选集"), SOURCES("换源"), DOWNLOAD("下载")
+    SKIP("片头与片尾"), INFO("播放信息"), EPISODES("选集"), SOURCES("换源"), DOWNLOAD("下载"),
+    TIMER("睡眠定时"), QUEUE("待播列表")
 }
 
 internal val playSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -121,6 +122,17 @@ internal fun PlaybackOptions(
                     c.mark(SkipPart.CREDITS, clear = true)
                 })
             }
+            PlayerPane.TIMER -> for (minutes in listOf(30, 60, 90, -1, 0)) {
+                val name = when (minutes) {
+                    -1 -> "本集结束后暂停"
+                    0 -> "关闭定时"
+                    else -> "$minutes 分钟"
+                }
+                add(Option(name, chosen = c.plan.minutes == minutes) {
+                    c.plan.timer(minutes)
+                    close()
+                })
+            }
             PlayerPane.SPEED -> for (value in playSpeeds) {
                 add(Option(speedName(value), if (value == 1f) "正常" else "", chosen = value == c.speed) {
                     c.changeSpeed(value)
@@ -167,6 +179,20 @@ internal fun PlaybackOptions(
                 IconAction("返回", Mark.BACK, Modifier.focusAt(first, anchor), small = true, onClick = back)
                 Label(pane.title, 21, Ink, true, modifier = Modifier.weight(1f))
                 if (isEpisodes) Label("共 ${c.choice.track.episodes.size} 集", 13, Secondary)
+                if (pane == PlayerPane.TIMER) {
+                    val plan = c.plan
+                    val remaining by produceState(plan.remaining, plan.deadline) {
+                        do {
+                            value = plan.remaining
+                            if (value > 0) kotlinx.coroutines.delay(1000)
+                        } while (value > 0)
+                    }
+                    Label(when {
+                        plan.atEnd -> "本集结束"
+                        remaining > 0 -> "剩余 ${duration(remaining + 999)}"
+                        else -> "未开启"
+                    }, 13, Accent)
+                }
             }
             when {
                 isEpisodes -> {

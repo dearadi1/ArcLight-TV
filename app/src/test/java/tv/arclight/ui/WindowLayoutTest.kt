@@ -88,16 +88,22 @@ class WindowLayoutTest {
             assertEquals(0.dp, window.bottomBar)
             assertTrue(window.header + window.shelfViewport + window.featureHeight + 10.dp <= window.height)
             assertTrue(window.tabWidth * 5 + 47.dp <= window.contentWidth)
-            assertEquals(w < 700, window.splitControls)
+            assertEquals(w <= 720, window.splitControls)
         }
     }
 
-    @Test fun qrAndSettingsLeaveFocusSpaceAcrossTheSingleRowThreshold() {
-        for (width in 600..800) {
+    @Test fun timerQueueAndQrLeaveFocusSpaceAcrossTheSingleRowThreshold() {
+        for (width in 480..960) {
             val layout = WindowLayout(width.dp, 360.dp)
-            val spacing = if (layout.contentWidth < 664.dp) 4.dp else 9.dp
-            val side = 160.dp + spacing * 3
-            if (!layout.splitControls) assertTrue(layout.contentWidth >= 268.dp + (side + 11.dp) * 2)
+            val left = 183.dp + layout.controlGap * 3
+            val right = 200.dp + layout.controlGap * 4
+            val required = if (layout.splitControls) left + right + 10.dp else 268.dp + (maxOf(left, right) + 11.dp) * 2
+            assertTrue("$width", layout.contentWidth >= required)
+        }
+        for (width in 320..450) {
+            val phone = WindowLayout(width.dp, 800.dp)
+            assertTrue(phone.stackedOptions)
+            assertTrue(phone.optionsHeight >= 90.dp)
         }
     }
 

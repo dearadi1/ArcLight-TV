@@ -15,9 +15,11 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -31,6 +33,12 @@ import tv.arclight.download.WatchedFolder
 import tv.arclight.download.folderKey
 import tv.arclight.download.playbackCopy
 import tv.arclight.download.localSelection
+import tv.arclight.remote.Pick
+import tv.arclight.remote.RemoteError
+import tv.arclight.remote.Selection
+import tv.arclight.remote.VersionChoices
+import tv.arclight.remote.requireRemote
+import tv.arclight.remote.resolve
 import java.io.File
 import java.time.LocalDate
 
@@ -96,6 +104,8 @@ class Theater(application: Application) : AndroidViewModel(application) {
     var historyTab: Boolean? = null
     var searchFilter by mutableStateOf("")
     internal val remote by lazy { tv.arclight.remote.RemoteHub(this, viewModelScope) }
+    internal var showingQueue by mutableStateOf(false)
+    internal var queueVersions by mutableStateOf<List<Film>>(emptyList())
     private val charts = Charts(File(app.noBackupFilesDir, "charts-v1"), app.network::chartJson)
     private val dailyFilms = DailyFilms(File(app.noBackupFilesDir, "charts-v1/daily.json"), app.network::chartJson)
     internal var dailyPool by mutableStateOf<DailyPool?>(null)
@@ -137,6 +147,10 @@ class Theater(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             sources.filterNotNull().first()
             offline.reopen()
+            sources.filterNotNull().map { it.active }.distinctUntilChanged().collect {
+                remote.syncSites()
+                queueVersions = emptyList()
+            }
         }
     }
 
@@ -209,6 +223,8 @@ class Theater(application: Application) : AndroidViewModel(application) {
 
     fun open(section: Page) {
         screenJob?.cancel()
+        showingQueue = false
+        queueVersions = emptyList()
         busy = false
         preview = null
         siteExport = null
@@ -276,6 +292,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
             busy = true
             try { block() }
             catch (e: CancellationException) { throw e }
+            catch (e: RemoteError) { notify(e.reason) }
             catch (_: Exception) { notify(error) }
             finally { if (kotlinx.coroutines.currentCoroutineContext()[Job]?.isCancelled != true) busy = false }
         }
@@ -395,6 +412,41 @@ class Theater(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun addSelection(selection: Selection, sites: List<Site>) {
+        selection.viewing(this)
+        requireRemote(sites == settings.active, "片源已更新，请重新选片")
+        remote.syncSites()
+        remote.enqueue(selection, "本机")
+        notify("已加入待播列表 · ${selection.choice.film.title}")
+    }
+
+    internal fun addToQueue(film: Film, subject: Subject? = null, history: Bookmark? = null) =
+        operation("无法加入待播列表，请检查片源或下载内容") {
+            val sites = settings.active
+            val saved = history ?: subject?.historyIn(library.value)
+            val pick = if (saved != null && saved.siteKey.isNotBlank() &&
+                (subject == null || sites.any { it.key == saved.siteKey } || offline.entries.value.playbackCopy(saved) != null)) {
+                Pick(saved.film(), mark = saved)
+            } else Pick(film, subject, history)
+            try {
+                addSelection(pick.resolve(this@Theater, personal = true), sites)
+            } catch (choices: VersionChoices) {
+                requireRemote(sites == settings.active, "片源已更新，请重新选片")
+                requireRemote(choices.films.isNotEmpty(), "没有匹配的影片，请先搜索或启用片源")
+                queueVersions = choices.films
+            }
+        }
+
+    internal fun addToQueue(item: SavedItem) = operation("本地文件已变化，请重新选择") {
+        val sites = settings.active
+        val entries = offline.snapshot()
+        val copy = entries.firstOrNull { it.request.id == item.request.id && it.playable && it.startedAt == item.startedAt }
+            ?: throw RemoteError("本地文件已变化，请重新选择")
+        val mark = Bookmark.from(copy.meta.film()).copy(label = copy.meta.label, line = copy.meta.line)
+        val choice = entries.localSelection(mark, copy)
+        addSelection(Selection(choice, app.library.get(mark.key)?.positionFor(choice) ?: 0L, true), sites)
+    }
+
     fun openCollection(item: Bookmark, history: Bookmark, recent: Boolean) {
         historyTab = recent
         restoredCollection = item.key
@@ -504,6 +556,8 @@ class Theater(application: Application) : AndroidViewModel(application) {
     }
 
     private fun show(intent: Viewing) {
+        showingQueue = false
+        queueVersions = emptyList()
         if (page != Page.PLAYER) beforePlayer = page
         viewing = intent
         page = Page.PLAYER

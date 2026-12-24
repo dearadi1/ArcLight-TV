@@ -43,6 +43,8 @@ internal class RemotePlayer(private val vm: Theater) {
             "source" to (if (c.saved != null) "本地" else film.siteName.display()),
             "line" to choice.track.name.display(), "episode" to choice.episode.label.display(),
             "index" to choice.index, "count" to choice.track.episodes.size,
+            "seriesFirst" to c.seriesFirst, "after" to c.afterEpisode.name,
+            "nextEpisode" to c.usableNext()?.episode?.label?.display(),
             "image" to (film.poster.isNotEmpty() || film.backdrop.isNotEmpty()),
             "favorite" to (manager && vm.library.value.favoriteFor(film) != null),
             "position" to c.progress, "length" to c.length, "buffered" to c.buffered,
@@ -125,6 +127,10 @@ internal class RemotePlayer(private val vm: Theater) {
             "crop" -> c.crop = msg.getBoolean("enabled")
             "skip" -> c.automaticSkip(msg.getBoolean("enabled"))
             "mark" -> c.mark(if (msg.getBoolean("intro")) SkipPart.INTRO else SkipPart.CREDITS, msg.optBoolean("clear"))
+            "seriesFirst" -> {
+                requireRemote(c.choice.track.episodes.size > 1, "当前影片没有其他剧集")
+                c.seriesFirst = msg.getBoolean("enabled")
+            }
             "timer" -> vm.remote.plan.timer(msg.getInt("minutes"))
             "exit" -> vm.leavePlayer()
             else -> throw RemoteError("未知的播放操作")

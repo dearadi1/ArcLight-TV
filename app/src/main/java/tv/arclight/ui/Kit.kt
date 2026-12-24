@@ -59,7 +59,7 @@ val Raised = Color(0xFF303137)
 internal val GlassCardFill = Color(0x9C12151F)
 internal val GlassCardFocus = Color(0xD6303541)
 // Dialogs sit on top of readable text, so the outer layer needs a denser tint than a card.
-private val GlassSheetFill = GlassCardFill.copy(alpha = .95f)
+internal val GlassSheetFill = GlassCardFill.copy(alpha = .95f)
 val Ink = Color(0xFFFAFAFC)
 val Secondary = Color(0xFFCCCDD3)
 val Muted = Color(0xFFA1A3AC)
@@ -271,7 +271,7 @@ internal fun Tile(
     ) { content(focused) }
 }
 
-enum class Mark { HOME, SEARCH, HEART, SAVE, SITES, PLAY, PAUSE, PLUS, CHECK, MOVIE, TRASH, BACK, REFRESH, FOLDER, AUDIO, LIST, SWAP, NEXT, REWIND, FORWARD, CLOSE, LAYERS, CHEVRON, TUNE, MORE, ARROW, INFO, LIBRARY, CLOCK, LINK, ALL, GLOBE, SCREEN, EXIT, ADJUST, QR, EXPORT, SHARE }
+enum class Mark { HOME, SEARCH, HEART, SAVE, SITES, PLAY, PAUSE, PLUS, CHECK, MOVIE, TRASH, BACK, REFRESH, FOLDER, AUDIO, LIST, SWAP, NEXT, REWIND, FORWARD, CLOSE, LAYERS, CHEVRON, TUNE, MORE, ARROW, INFO, LIBRARY, CLOCK, LINK, ALL, GLOBE, SCREEN, EXIT, ADJUST, QR, EXPORT, SHARE, QUEUE, TOP }
 
 @Composable
 fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
@@ -333,6 +333,15 @@ fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
                 Mark.FOLDER -> { rect(2, 7, 20, 13); line(3, 4, 10, 4); line(10, 4, 13, 7) }
                 Mark.AUDIO -> { line(3, 10, 3, 14); line(8, 6, 8, 18); line(13, 3, 13, 21); line(18, 8, 18, 16); line(22, 10, 22, 14) }
                 Mark.LIST -> for (n in 5..19 step 7) { line(3, n, 5, n); line(10, n, 21, n) }
+                Mark.QUEUE -> {
+                    line(3, 5, 20, 5); line(3, 12, 11, 12); line(3, 19, 11, 19)
+                    drawPath(Path().apply {
+                        moveTo(15f, 10.2f); lineTo(22f, 15.2f); lineTo(15f, 20.2f); close()
+                    }, color)
+                }
+                Mark.TOP -> {
+                    line(4, 4, 20, 4); line(12, 8, 12, 21); line(6, 14, 12, 8); line(18, 14, 12, 8)
+                }
                 Mark.SWAP -> { line(3, 8, 20, 8); line(16, 4, 20, 8); line(4, 16, 21, 16); line(4, 16, 8, 20) }
                 Mark.FORWARD, Mark.REWIND -> {
                     val d = if (kind == Mark.FORWARD) 6 else -6
@@ -455,7 +464,8 @@ fun Progress(fraction: Float, modifier: Modifier = Modifier, color: Color = Ink)
 }
 
 @Composable
-fun Sheet(title: String, close: () -> Unit, width: Dp = 540.dp, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(title: String, close: () -> Unit, width: Dp = 540.dp,
+          header: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val motion = LocalMotion.current
     val layout = LocalLayout.current
     val focusOnOpen = directionalInput()
@@ -475,6 +485,7 @@ fun Sheet(title: String, close: () -> Unit, width: Dp = 540.dp, content: @Compos
             verticalArrangement = Arrangement.spacedBy(if (layout.short) 8.dp else 15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label(title, 23, bold = true, modifier = Modifier.weight(1f))
+                header?.invoke(this)
             }
             CompositionLocalProvider(LocalAutoFocus provides true) { content() }
         }
