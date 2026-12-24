@@ -105,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
-    def reply(self, data, mime, throttle=0, stall=False, ranges=True):
+    def reply(self, data, mime, throttle=0, stall=False, ranges=True, reusable=False):
         start, end = 0, len(data) - 1
         asked = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         if not ranges:
@@ -125,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Accept-Ranges", "bytes")
         self.send_header("ETag", f'"fixture-{len(data)}"')
         self.send_header("Content-Length", str(end + 1 - start))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, max-age=120" if reusable else "no-store")
         self.end_headers()
         if self.command == "HEAD":
             return
@@ -162,6 +162,9 @@ class Handler(BaseHTTPRequestHandler):
         throttle = {"slow/long.mp4": .25, "queue/long.mp4": .65, "speed/long.mp4": .03125}.get(name, 0)
         live = name == "live/index.m3u8"
         local = name.replace("stall/", "long/").replace("quick/", "clip/").replace("slow/", "").replace("live/", "clip/")
+        reusable = name.startswith("warm/clip/") or name == "warm/short.mp4"
+        if reusable:
+            local = name[len("warm/"):]
         marked = local.startswith(("marked/1/", "marked/2/"))
         if marked:
             local = "clip/" + local.split("/", 2)[2]
@@ -191,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
         if live:
             data = data.replace(b"#EXT-X-ENDLIST", b"").replace(b"#EXT-X-PLAYLIST-TYPE:VOD", b"")
         self.reply(data, types.get(file.suffix, "application/octet-stream"), throttle, stall,
-                   ranges=not name.startswith("sequential/"))
+                   ranges=not name.startswith("sequential/"), reusable=reusable)
 
 
 class Server(ThreadingHTTPServer):

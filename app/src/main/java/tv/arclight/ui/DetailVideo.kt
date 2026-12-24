@@ -38,7 +38,13 @@ internal fun DetailVideo(
     key(choice, saved?.request, saved?.startedAt, position) {
         val session = remember { DetailPreview(vm.app, choice, saved, diskOnly || saved != null, position) }
         var render by remember { mutableStateOf(false) }
-        DisposableEffect(session) { onDispose { session.close() } }
+        DisposableEffect(session) {
+            vm.detailPreview = session
+            onDispose {
+                if (vm.detailPreview === session) vm.detailPreview = null
+                session.close()
+            }
+        }
         LaunchedEffect(session) {
             delay(PREVIEW_DELAY_MS)
             vm.offline.snapshot()

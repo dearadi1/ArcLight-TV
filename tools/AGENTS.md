@@ -12,6 +12,7 @@ python3 tools/fixture_server.py --port 18758
 - 生成器需要 Python 3 及支持 drawtext、libx264、libx265、AAC 的 FFmpeg。默认字体路径适用于 macOS，其他环境可传 `--font` 和 `--mono`。样片默认写入 `.local/fixtures/`。已有完整样片时可直接启动服务。自定义 `--directory` 时两条命令用同一目录。
 - 服务只监听 `127.0.0.1`，默认端口是 `18757`，而 [设备测试](../app/src/androidTest/AGENTS.md) 使用 `18758`。服务启动会重写 `.local/checks/demo.local.json`。手动验证可在端口映射后导入 `http://127.0.0.1:18758/sources.json`。
 - 修改样片路由时保留 `alpha`、`beta` 的请求头和分页校验。`quick` 模拟卡顿，`markers` 测片头片尾，`parallel` 测并发下载，`watch` 测离线播完。改路径、限速或 Range 响应时一起检查设备端断言和超时。
+- `warm/clip/index.m3u8` 和 `warm/short.mp4` 允许短期复用媒体数据，用于核对详情静音预览切到全屏时的请求。原路径保留 `no-store`，用于验证禁用缓存的回退行为。
 
 ## 应用资源和开场录屏
 

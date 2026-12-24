@@ -31,6 +31,10 @@ internal class DetailPreview(
     private val position: Long,
 ) {
     private val main = Handler(Looper.getMainLooper())
+    private val settings = app.sources.state.value
+    private val site = settings?.active?.find { it.key == choice.film.siteKey }
+    private var buffer = if (localOnly || saved != null) null
+        else PreviewBuffer((if (app.profile.limited) 2 else 6) * 1024 * 1024)
     private var player: ExoPlayer? = null
     private var ratio: ((Float) -> Unit)? = null
     var shown by mutableStateOf(false)
@@ -60,7 +64,7 @@ internal class DetailPreview(
         if (saved?.request != current?.request || saved?.startedAt != current?.startedAt ||
             current?.playable == false || localOnly && current == null) return close()
         try {
-            val source = app.videoSource(choice, current, localOnly, preview = true)
+            val source = app.videoSource(choice, current, localOnly, preview = true, buffer = buffer)
             ratio = videoAspect
             val load = DefaultLoadControl.Builder()
                 .setBufferDurationsMsForStreaming(2500, 7000, 450, 900)
@@ -100,9 +104,24 @@ internal class DetailPreview(
         if (BuildConfig.DEBUG) Log.d("ArcPreview", "visible")
     }
 
+    /** Do not promote the muted decoder or count silent viewing as progress. */
+    fun handoff(selected: Choice, start: Long): PreviewBuffer? {
+        val decoder = player ?: return null
+        val config = app.sources.state.value ?: return null
+        if (!shown || finished || selected != choice || position != start || decoder.playerError != null ||
+            decoder.isCurrentMediaItemLive || decoder.isCurrentMediaItemDynamic ||
+            config.allowHttp != settings?.allowHttp || config.active.find { it.key == selected.film.siteKey } != site)
+            return null
+        val ready = buffer?.seal() ?: return null
+        buffer = null
+        return ready
+    }
+
     fun close() {
         if (finished) return
         finished = true
+        buffer?.clear()
+        buffer = null
         ratio = null
         val previous = player
         player = null
