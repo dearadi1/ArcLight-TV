@@ -106,7 +106,7 @@ class PlayerPageInstrumentedTest {
     // The slide-in and an accessibility refresh can temporarily expose only part
     // of the row. Use the same complete, settled snapshot for layout and taps.
     private fun settledControls(primary: String): Map<String, Rect> {
-        val names = setOf("退出", "后退 10 秒", primary, "前进 10 秒", "播放设置")
+        val names = setOf("退出", "后退 10 秒", primary, "前进 10 秒", "睡眠定时", "播放设置", "待播列表", "手机遥控")
         var previous = emptyMap<String, Rect>()
         until("Playback buttons did not settle with $primary visible") { labels ->
             val current = labels.filterKeys { it in names }
@@ -115,6 +115,33 @@ class PlayerPageInstrumentedTest {
             ready
         }
         return previous
+    }
+
+    @Test fun sleepTimerWorksWithRemoteServiceOffAndKeepsThePlayerOpen() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var vm: Theater
+            scenario.onActivity {
+                vm = ViewModelProvider(it)[Theater::class.java]
+                vm.sample()
+            }
+            until("opening timeline") { "播放进度" in it }
+            scenario.touch()
+            val buttons = settledControls("暂停")
+            scenario.touch(buttons.getValue("睡眠定时"))
+            until("sleep choices") { listOf("30 分钟", "60 分钟", "90 分钟", "本集结束后暂停", "关闭定时").all(it::containsKey) }
+            SystemClock.sleep(250)
+            scenario.touch(labels().getValue("30 分钟"))
+            until("timer on") { vm.remote.plan.minutes == 30 && "播放设置" in it }
+            scenario.onActivity { vm.remote.stop() }
+            assertTrue(vm.remote.plan.remaining > 0)
+            scenario.touch(settledControls("暂停").getValue("睡眠定时"))
+            until("countdown") { "本集结束后暂停" in it && it.keys.any { s -> s.startsWith("剩余 ") } }
+            SystemClock.sleep(250)
+            scenario.touch(labels().getValue("本集结束后暂停"))
+            until("timer follows current episode") { vm.remote.plan.atEnd && "播放设置" in it }
+            scenario.onActivity { vm.leavePlayer() }
+            until("manual exit cancels timer") { vm.remote.plan.minutes == 0 }
+        }
     }
 
     @Test fun touchControlsFitAndStayIndependentOfPlayback() {
@@ -191,9 +218,9 @@ class PlayerPageInstrumentedTest {
             until("The sample must be playing") { "播放进度" in it && "00:20" in it }
             key(KeyEvent.KEYCODE_MENU)
             until("Menu opens the full controls") { "暂停" in it && "退出" in it }
-            // Pause -> rewind -> speed -> exit, including when controls wrap onto two rows.
+            // Pause -> rewind -> sleep timer -> speed -> exit, also when the controls wrap.
             SystemClock.sleep(350)
-            repeat(3) { key(KeyEvent.KEYCODE_DPAD_LEFT) }
+            repeat(4) { key(KeyEvent.KEYCODE_DPAD_LEFT) }
             key(KeyEvent.KEYCODE_DPAD_CENTER)
             until("One confirm must return directly to the source page") {
                 "片源与设置" in it && "退出" !in it && PLAYER_EXIT_HINT !in it

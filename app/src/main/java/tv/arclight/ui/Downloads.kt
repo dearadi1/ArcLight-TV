@@ -176,10 +176,13 @@ private fun FolderGrid(vm: Theater, folders: List<DownloadFolder>, items: List<S
                 .onFocusChanged { if (it.isFocused) vm.focusedFolder = folder.key }
             DownloadFolderCard(folder, rows, if (i < columns) target.upToTabs() else target, open) {
                 val unit = if (folder.numbered) "集" else "项"
-                listOf(CardOption("删除文件夹", Mark.TRASH, danger = true,
-                    confirmation = "删除 ${rows.size} $unit") {
-                    vm.deleteFolder(folder.key, rows)
-                })
+                buildList {
+                    rows.singleOrNull()?.takeIf { it.playable }?.let { item ->
+                        add(CardOption("加入待播列表", Mark.QUEUE) { vm.addToQueue(item) })
+                    }
+                    add(CardOption("删除文件夹", Mark.TRASH, danger = true,
+                        confirmation = "删除 ${rows.size} $unit") { vm.deleteFolder(folder.key, rows) })
+                }
             }
         }
     }
@@ -289,6 +292,9 @@ private fun EpisodeList(
                             item.canResume -> vm.restore(item)
                             else -> vm.offline.pause(item)
                         }
+                    }
+                    if (item.playable) {
+                        IconAction("加入待播列表", Mark.QUEUE, small = true) { vm.addToQueue(item) }
                     }
                     if (item.streaming) {
                         IconAction("暂停下载", Mark.PAUSE, small = true) { vm.offline.pause(item) }

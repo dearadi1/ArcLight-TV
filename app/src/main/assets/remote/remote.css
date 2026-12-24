@@ -74,6 +74,12 @@ input[type=range]::-webkit-slider-thumb{appearance:none;width:13px;height:13px;b
 .ar-input button{padding:0 10px;font-weight:550;color:var(--ar-sky);white-space:nowrap}
 .ar-item{display:flex;align-items:center;gap:5px;padding:9px 0;min-width:0}
 .ar-item+.ar-item{border-top:1px solid var(--ar-line)}
+.ar-series{margin:10px 0;border-radius:17px;background:var(--ar-hover);padding:4px 12px}
+.ar-series summary{cursor:pointer;min-height:42px;display:grid;align-content:center;position:relative;padding:9px 24px 9px 2px}
+.ar-series summary::-webkit-details-marker{display:none}
+.ar-series summary:after{content:"";position:absolute;right:6px;top:43%;width:7px;height:7px;border:solid var(--ar-sub);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.ar-series[open] summary:after{transform:rotate(225deg)}
+.ar-series .ar-picks{margin:0 0 9px}
 .ar-info{flex:1;display:flex;min-width:0;align-items:center;gap:10px;justify-content:flex-start;text-align:left}
 .ar-pic{display:block;width:54px;aspect-ratio:3/4;border-radius:9px;flex:none}
 .ar-name{display:block;font-size:15px;font-weight:570;line-height:1.4}

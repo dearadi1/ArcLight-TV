@@ -52,7 +52,7 @@ class CollectionInstrumentedTest {
         control(label)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
     }
 
-    private fun checkHistoryMenu(label: String) {
+    private fun historyMenu(label: String, enqueue: Boolean = false) {
         await("card focus") {
             val card = control(label)
             card?.isFocused == true || card?.performAction(AccessibilityNodeInfo.ACTION_FOCUS) == true
@@ -62,8 +62,13 @@ class CollectionInstrumentedTest {
         instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, center, 0))
         SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 80L)
         instrumentation.sendKeySync(KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, center, 0))
-        await("history menu") { control("取消收藏") != null && control("删除观看记录") != null }
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await("history menu") {
+            control("取消收藏") != null && control("加入待播列表") != null && control("删除观看记录") != null
+        }
+        if (enqueue) {
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            instrumentation.sendKeyDownUpSync(center)
+        } else instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await("retained focus") { control("删除观看记录") == null && control(label)?.isFocused == true }
     }
 
@@ -101,6 +106,30 @@ class CollectionInstrumentedTest {
                 await("favorite watch state") {
                     control("第02集") != null && control("00:12") != null && control("已看完") != null
                 }
+                historyMenu(lake.title, enqueue = true)
+                val plan = vm.remote.plan
+                await("added from chart favorite") { plan.items.size == 1 && !vm.busy }
+                assertEquals("第02集", plan.items.single().label)
+                assertEquals(12_000L, plan.items.single().position)
+                historyMenu(star.title, enqueue = true)
+                await("second title") { plan.items.size == 2 && !vm.busy }
+                scenario.onActivity { vm.remote.stop() }
+                click("待播列表")
+                await("queue with artwork") { control("下一部") != null && plan.items.all { it.film.poster.isNotBlank() } }
+                click("更多操作 星轨回声 第01集")
+                click("置顶")
+                await("new front") { plan.items.first().film.key == star.key && control("置顶") == null }
+                click("更多操作 星轨回声 第01集")
+                click("移出待播")
+                await("removed front") {
+                    plan.items.singleOrNull()?.film?.key == lake.key && control("移出待播") == null &&
+                        control("播放 星轨回声 第01集") == null && control("1 项") != null
+                }
+                click("更多操作 湖畔来信 第02集")
+                click("移出待播")
+                await("empty queue") { plan.items.isEmpty() && control("暂无待播影片") != null }
+                click("关闭待播列表")
+                await("library visible") { control("我的收藏") != null }
                 fun detail(film: Film) {
                     click(film.title)
                     await("details for ${film.title}") { vm.page == Page.DETAIL && vm.detail?.film?.key == film.key }
@@ -113,7 +142,9 @@ class CollectionInstrumentedTest {
                 fun resume(from: Film, position: Long) {
                     if (from == lake) instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
                     else click(lake.title)
-                    await("player") { vm.page == Page.PLAYER }
+                    // Wait for a real frame. Leaving during the navigation transaction can
+                    // otherwise send the next accessibility click to the outgoing library.
+                    await("resume first frame") { vm.page == Page.PLAYER && control(VIDEO_NOTICE) != null }
                     scenario.onActivity {
                         val playback = checkNotNull(vm.viewing)
                         assertEquals(lake.key, playback.choice.film.key)
@@ -125,16 +156,55 @@ class CollectionInstrumentedTest {
                         vm.back()
                         assertEquals(Page.LIBRARY, vm.page)
                     }
+                    await("back in the library") { control("我的收藏") != null && control(VIDEO_NOTICE) == null }
                 }
                 resume(saved, 12_000L)
                 click("观看历史")
-                await("history watch state") { control("清空历史") != null && control("第02集") != null }
-                checkHistoryMenu(lake.title)
+                await("history watch state") { vm.historyTab == true && control("清空历史") != null && control("第02集") != null }
+                historyMenu(lake.title)
                 // The first playback may have advanced before the player closed.
                 val latest = checkNotNull(app.library.get(lake.key)).position
                 assertTrue(latest >= 12_000L)
                 await("latest progress") { control(duration(latest)) != null }
                 resume(lake, latest)
+                await("history is visible") { vm.page == Page.LIBRARY && control("清空历史") != null }
+                historyMenu(lake.title, enqueue = true)
+                await("queued again") { plan.items.singleOrNull()?.film?.key == lake.key && !vm.busy }
+                click("待播列表")
+                click("播放 湖畔来信 第02集")
+                await("play from queue") { vm.page == Page.PLAYER && plan.items.isEmpty() }
+                await("player ready") { control("播放进度") != null }
+                scenario.onActivity {
+                    assertEquals(1, vm.viewing?.choice?.index)
+                    for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                        it.window.superDispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                    }
+                }
+                await("previous episode") { vm.detail?.index == 0 && control("播放进度") != null }
+                scenario.onActivity {
+                    plan.add(movie, false, 0, "本机")
+                    plan.add(episode, false, 0, "本机")
+                }
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_MENU)
+                click("待播列表")
+                await("one collapsed series") {
+                    control("接播 星轨回声  ·  1 集待播") != null && control("播放 湖畔来信 第02集") == null &&
+                        control("播放 星轨回声 第01集") != null
+                }
+                click("正在播放的剧集")
+                await("current series requests") { control("播放 湖畔来信 第02集") != null }
+                click("本剧优先")
+                await("series first changes the queued film to follow the series") {
+                    control("本剧之后") != null && control("下一部") == null
+                }
+                click("正在播放的剧集")
+                await("collapsed again") { control("播放 湖畔来信 第02集") == null }
+                click("关闭待播列表")
+                scenario.onActivity {
+                    assertEquals(listOf(star.key, lake.key), plan.items.map { it.film.key })
+                    vm.leavePlayer()
+                    assertEquals(Page.LIBRARY, vm.page)
+                }
             }
         } finally {
             for (film in listOf(lake, saved, star, fresh)) {

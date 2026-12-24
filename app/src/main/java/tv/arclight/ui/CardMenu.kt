@@ -46,6 +46,7 @@ internal fun Theater.filmOptions(film: Film, subject: Subject? = null, history: 
     val saved = library.value.favoriteFor(film, subject)
     if (saved == null) add(CardOption("收藏", Mark.HEART) { favorite(film, true) })
     else add(CardOption("取消收藏", Mark.HEART) { favorite(saved.film(), false) })
+    add(CardOption("加入待播列表", Mark.QUEUE) { addToQueue(film, subject, history) })
     if (history != null && history.updated > 0) {
         add(CardOption("删除观看记录", Mark.TRASH, danger = true) { forget(history) })
     }

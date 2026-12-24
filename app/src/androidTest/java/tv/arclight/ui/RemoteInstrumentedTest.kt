@@ -688,9 +688,17 @@ class RemoteInstrumentedTest {
                         val second = guest.find("双音轨测试")
                         guest.request("play", "key" to first, denied = true)
                         guest.request("add", "key" to second)
+                        activity.onActivity { assertEquals("双音轨测试", hub.plan.items.single().film.title) }
                         guest.request("add", "key" to second, denied = true)
                         guest.request("timer", "pid" to pid, "minutes" to -1, denied = true)
-                        assertEquals(1, phone.request("queue").getJSONArray("items").length())
+                        guest.request("seriesFirst", "pid" to pid, "enabled" to true, denied = true)
+                        val pending = phone.request("queue").getJSONArray("items")
+                        assertEquals(1, pending.length())
+                        assertFalse(pending.getJSONObject(0).getBoolean("current"))
+                        assertFalse(pending.toString().contains("127.0.0.1"))
+                        assertEquals("QUEUE", phone.request("sync").getJSONObject("player").getString("after"))
+                        phone.request("seriesFirst", "pid" to pid, "enabled" to true)
+                        assertEquals("SERIES", phone.request("sync").getJSONObject("player").getString("after"))
                         assertEquals("湖畔来信", phone.request("list", "section" to "results")
                             .getJSONArray("items").getJSONObject(0).getString("title"))
                         val mine = phone.find("海报联调")
@@ -703,17 +711,36 @@ class RemoteInstrumentedTest {
                         guest.cover(mine, 404)
                         phone.request("seek", "pid" to pid, "value" to info.getLong("length") - 2000)
                         phone.request("resume", "pid" to pid)
+                        val secondEpisode = phone.state("episode two plays before the queued film") {
+                            val p = it.optJSONObject("player")
+                            p?.optString("title") == "湖畔来信" && p.optInt("index") == 1 && p.optBoolean("playing") &&
+                                p.optLong("length") > 2000 && p.optString("after") == "QUEUE" && it.optInt("queue") == 1
+                        }.getJSONObject("player")
+                        phone.request("seek", "pid" to secondEpisode.getString("pid"),
+                            "value" to secondEpisode.getLong("length") - 1500)
                         val next = phone.playing("双音轨测试")
                         phone.request("pause", "pid" to pid, denied = true)
                         assertEquals(0, phone.request("queue").getJSONArray("items").length())
-                        phone.request("add", "key" to first, "episode" to 1)
+                        val queued = vm.library.value.first { it.key in keys && it.title == "湖畔来信" }
+                        activity.onActivity { vm.addToQueue(queued.film(), history = queued) }
+                        phone.state("device addition visible to phone") { it.optInt("queue") == 1 }
+                        assertEquals("本机", phone.request("queue").getJSONArray("items").getJSONObject(0).getString("by"))
                         phone.request("timer", "pid" to pid, "minutes" to -1, denied = true)
                         val nextPid = next.getString("pid")
                         phone.request("timer", "pid" to nextPid, "minutes" to 30)
                         assertTrue(phone.request("sync").getJSONObject("manage").getLong("timer") in 1L..1800L)
                         phone.request("timer", "pid" to nextPid, "minutes" to -1)
                         phone.request("seek", "pid" to next.getString("pid"), "value" to next.getLong("length") - 1500)
-                        phone.state("stop before advancing") { !it.has("player") && it.optInt("queue") == 1 }
+                        phone.state("pause before advancing") {
+                            val paused = it.optJSONObject("player")
+                            paused?.optString("pid") == nextPid && !paused.getBoolean("playing") &&
+                                it.getJSONObject("manage").getLong("timer") == 0L && it.optInt("queue") == 1
+                        }
+                        activity.onActivity {
+                            assertEquals(tv.arclight.Page.PLAYER, vm.page)
+                            assertEquals("双音轨测试", vm.viewing?.choice?.film?.title)
+                            vm.leavePlayer()
+                        }
                         assertEquals(1, phone.request("queue").getJSONArray("items").length())
                     }
                     val favorites = phone.request("list", "section" to "favorites").getJSONArray("items")

@@ -74,7 +74,7 @@ class RemoteTest {
         assertThrows(RemoteError::class.java) { current.check() }
         assertNull(enter("", peer.token))
         assertNull(access.current(peer.token))
-        for (op in listOf("favorite", "remove", "first", "dequeue", "playItem", "timer", "wall", "key",
+        for (op in listOf("favorite", "remove", "first", "dequeue", "playItem", "timer", "seriesFirst", "wall", "key",
             "type", "preview", "apply", "undo", "automatic", "reduced", "track", "skip", "mark", "exit")) {
             assertFalse(op, op in visitorActions)
         }
@@ -202,7 +202,7 @@ class RemoteTest {
         val last = plan.items.last()
         assertTrue(last.film.lines.isEmpty())
         assertEquals(1200L, last.position)
-        assertTrue(plan.overrideCredits)
+        assertEquals(AfterEpisode.QUEUE, plan.afterEpisode(hasNext = true, seriesFirst = false))
         plan.first(last.id)
         assertEquals(listOf("2", "1", "1"), plan.items.map { it.film.vodId })
         plan.remove(last.id)
@@ -210,7 +210,28 @@ class RemoteTest {
         repeat(48) { add("item-" + it) }
         assertThrows(RemoteError::class.java) { add("full") }
         plan.clear()
-        assertFalse(plan.overrideCredits)
+        assertEquals(AfterEpisode.STOP, plan.afterEpisode(hasNext = false, seriesFirst = false))
+    }
+
+    @Test fun queuedEpisodesAndSeriesPlaybackHaveOneSuccessorAndNeverRepeatAnEpisode() {
+        assertEquals(AfterEpisode.SERIES, plan.afterEpisode(true, false))
+        add("1", 1)
+        add("2")
+        assertEquals(AfterEpisode.QUEUE, plan.afterEpisode(true, false))
+        assertEquals(AfterEpisode.SERIES, plan.afterEpisode(true, true))
+        assertEquals(AfterEpisode.QUEUE, plan.afterEpisode(false, true))
+        plan.started(choice("2", 1))
+        assertEquals(2, plan.items.size)
+        plan.started(choice("1", 1))
+        assertEquals("2", plan.items.single().film.vodId)
+        plan.timer(-1)
+        assertEquals(AfterEpisode.PAUSE, plan.afterEpisode(true, true))
+        assertEquals(AfterEpisode.PAUSE, plan.afterEpisode(true, false))
+        plan.timer(30)
+        assertEquals(AfterEpisode.SERIES, plan.afterEpisode(true, true))
+        now += plan.remaining
+        assertEquals(AfterEpisode.PAUSE, plan.afterEpisode(true, true))
+        assertEquals(AfterEpisode.PAUSE, plan.afterEpisode(false, false))
     }
 
     @Test fun autoAdvanceMatchesTheRequestedSourceAndLabelAfterRefreshOrFailsClosed() {
@@ -230,15 +251,17 @@ class RemoteTest {
         assertThrows(RemoteError::class.java) { plan.timer(1) }
         for (minutes in listOf(30,60,90)) {
             plan.timer(minutes)
+            assertEquals(minutes, plan.minutes)
             assertEquals(minutes * 60_000L, plan.remaining)
             now += plan.remaining - 1
             assertFalse(plan.consumeSleep(true))
             now++
             assertTrue(plan.consumeSleep(false))
+            assertEquals(0, plan.minutes)
             assertFalse(plan.consumeSleep(false))
         }
         plan.timer(-1)
-        assertTrue(plan.overrideCredits)
+        assertEquals(AfterEpisode.PAUSE, plan.afterEpisode(true, true))
         add("1")
         assertFalse(plan.consumeSleep(false))
         assertTrue(plan.consumeSleep(true))
@@ -247,7 +270,7 @@ class RemoteTest {
         plan.timer(60)
         plan.clear()
         assertEquals(0L, plan.remaining)
-        assertFalse(plan.overrideCredits)
+        assertEquals(AfterEpisode.STOP, plan.afterEpisode(false, false))
     }
 
     @Test fun displayStringsDoNotExposeRawLinks() {

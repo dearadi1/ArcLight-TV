@@ -210,8 +210,13 @@ fun Sources(vm: Theater, settings: Settings) {
         Column(modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Label("片源与设置", 25, bold = true, modifier = Modifier.weight(1f))
-                if (vm.app.online && !layout.headerQr)
-                    RemoteQrAction(vm.remote)
+                if (!layout.headerQr) {
+                    if (vm.app.online) {
+                        RemoteQrAction(vm.remote)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    QueueAction(vm)
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Action("从文件导入", Mark.FOLDER, Modifier.weight(1f).upToTabs().focusAt(first, !staged),

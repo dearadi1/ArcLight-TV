@@ -38,10 +38,12 @@ internal data class WindowLayout(val width: Dp, val height: Dp) {
     val tabWidth = ((width - edge * 2 - 47.dp) / 5).coerceIn(36.dp, 51.dp)
     val contentWidth = (width - edge * 2).coerceAtLeast(0.dp)
     val headerQr = if (portrait) contentWidth >= 248.dp else width >= 615.dp
-    // The 268 dp transport needs 172 dp per side for the four options and a focus gap.
-    val splitControls = contentWidth < 634.dp
+    // Reserve both sides of the centered transport, including queue and sleep controls.
+    val splitControls = contentWidth < 722.dp
+    val stackedOptions = contentWidth < 422.dp && height >= 420.dp
+    val controlGap = if (contentWidth < 764.dp) 4.dp else 9.dp
     val transportHeight = if (splitControls) 56.dp else 58.dp
-    val optionsHeight = if (splitControls) 50.dp else 0.dp
+    val optionsHeight = if (stackedOptions) 96.dp else if (splitControls) 50.dp else 0.dp
     val controlsPadding = if (short) 10.dp else 22.dp
     val pauseCodeSize = minOf((height * .23f).coerceIn(96.dp, 168.dp), width * .30f,
         (contentWidth / 2 - 16.dp).coerceAtLeast(0.dp))

@@ -65,15 +65,18 @@ internal fun speedName(speed: Float): String = speed.toString().removeSuffix(".0
 @Composable
 private fun TransportButton(
     name: String, symbol: Mark?, modifier: Modifier = Modifier, primary: Boolean = false, reversed: Boolean = false,
-    action: () -> Unit,
+    selected: Boolean = false, action: () -> Unit,
 ) {
     val diameter = if (primary) 52.dp else 40.dp
     val width = if (symbol == null) 63.dp else diameter
-    val fill = if (primary) Color(0x6E757A86) else Color(0x38272B34)
-    Tile(modifier.size(width, diameter).semantics { contentDescription = name },
+    val fill = if (selected) Color(0xA0456387) else if (primary) Color(0x6E757A86) else Color(0x38272B34)
+    Tile(modifier.size(width, diameter).semantics {
+        contentDescription = name
+        if (selected) this.selected = true
+    },
         radius = diameter / 2, color = fill, focusColor = Ink, outline = false, reflective = true,
         zoom = if (primary) 1.07f else 1.105f, click = action) { focused ->
-        val tint = if (focused) OnLight else Ink
+        val tint = if (focused) OnLight else if (selected) Accent else Ink
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             when (symbol) {
                 null -> Label(name.substringAfterLast(' '), 14, tint, true, modifier = Modifier.clearAndSetSemantics { })
@@ -144,7 +147,7 @@ internal fun PlayerControls(
     val last = episode.track.episodes.lastIndex
     val layout = LocalLayout.current
     val split = layout.splitControls
-    val spacing = if (split || layout.contentWidth < 664.dp) 4.dp else 9.dp
+    val spacing = layout.controlGap
     // Up and Down dismiss the bar. Link the ends of the two rows so a remote
     // can still walk from Exit through the transport controls to Settings.
     val (navEnd, transportStart, transportEnd, optionsStart) = remember { FocusRequester.createRefs() }
@@ -164,10 +167,10 @@ internal fun PlayerControls(
         val navigation: @Composable (Modifier) -> Unit = { placement ->
             Row(placement, verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing)) {
-                TransportButton("退出", Mark.BACK, if (failed && last == 0) navEdge else Modifier, action = exit)
-                if (!failed) TransportButton("播放速度 ${speedName(c.speed)}", null,
-                    if (last == 0) navEdge else Modifier) { open(PlayerPane.SPEED) }
-                if (last > 0) TransportButton("选集", Mark.LIST, navEdge) { open(PlayerPane.EPISODES) }
+                TransportButton("退出", Mark.BACK, action = exit)
+                if (!failed) TransportButton("播放速度 ${speedName(c.speed)}", null) { open(PlayerPane.SPEED) }
+                if (last > 0) TransportButton("选集", Mark.LIST) { open(PlayerPane.EPISODES) }
+                TransportButton("睡眠定时", Mark.CLOCK, navEdge, selected = c.plan.minutes != 0) { open(PlayerPane.TIMER) }
             }
         }
         val transport: @Composable () -> Unit = {
@@ -207,16 +210,25 @@ internal fun PlayerControls(
                     TransportButton("下载", Mark.SAVE) { open(PlayerPane.DOWNLOAD) }
                 }
                 TransportButton("播放设置", Mark.ADJUST, if (c.canSwitch) Modifier else settingsEdge) { open(PlayerPane.SETTINGS) }
+                TransportButton("待播列表", Mark.QUEUE, selected = c.plan.items.isNotEmpty()) { open(PlayerPane.QUEUE) }
                 if (remote != null) TransportButton("手机遥控", Mark.QR, action = remote)
             }
         }
         if (split) {
             Box(Modifier.fillMaxWidth().height(layout.transportHeight), contentAlignment = Alignment.Center) { transport() }
-            val overflow = if (layout.contentWidth < 334.dp) Modifier.horizontalScroll(rememberScrollState()) else Modifier
-            Row(Modifier.fillMaxWidth().then(overflow).height(layout.optionsHeight), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                navigation(Modifier)
-                settings(Modifier)
+            if (layout.stackedOptions) {
+                Column(Modifier.fillMaxWidth().height(layout.optionsHeight), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceAround) {
+                    navigation(Modifier)
+                    settings(Modifier)
+                }
+            } else {
+                val overflow = if (layout.contentWidth < 422.dp) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+                Row(Modifier.fillMaxWidth().then(overflow).height(layout.optionsHeight), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    navigation(Modifier)
+                    settings(Modifier)
+                }
             }
         } else {
             Box(Modifier.fillMaxWidth().height(layout.transportHeight), contentAlignment = Alignment.Center) {

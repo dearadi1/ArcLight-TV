@@ -78,7 +78,9 @@ fun Search(vm: Theater, settings: Settings) {
                 keepLabel = !layout.narrow, iconOnly = layout.narrow) { listOpen = true }
         }
         if (state.query.isBlank()) {
-            SearchCharts(vm.chartRows, vm.chartLoading, siteCount, vm::artworkFor, vm::explore)
+            SearchCharts(vm.chartRows, vm.chartLoading, siteCount, vm::artworkFor, vm::explore) { subject ->
+                vm.filmOptions(subject.asFavorite(), subject)
+            }
         } else {
             Row(Modifier.height(if (layout.short) 40.dp else 57.dp).fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -110,7 +112,8 @@ fun Search(vm: Theater, settings: Settings) {
                     LazyVerticalGrid(GridCells.Fixed(layout.posters), state = grid, contentPadding = PaddingValues(6.dp, 8.dp, 6.dp, 30.dp),
                         horizontalArrangement = Arrangement.spacedBy(17.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         items(results, key = { it.key }) { film ->
-                            FilmCard(film, focus = focus.takeIf { film.key == vm.selectedResult }) { vm.details(film) }
+                            FilmCard(film, focus.takeIf { film.key == vm.selectedResult },
+                                options = { vm.filmOptions(film) }) { vm.details(film) }
                         }
                         if (!state.running && !state.exhausted) item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(Modifier.fillMaxWidth(), Alignment.Center) { Action("加载下一页", Mark.PLUS) { vm.find(next = true) } }
@@ -137,8 +140,8 @@ fun Search(vm: Theater, settings: Settings) {
 }
 
 @Composable
-private fun FilmCard(film: Film, focus: FocusRequester?, click: () -> Unit) {
-    Tile(Modifier.fillMaxWidth().focusAt(focus), radius = 12.dp, zoom = 1.065f, click = click) { focused ->
+private fun FilmCard(film: Film, focus: FocusRequester?, options: () -> List<CardOption>, click: () -> Unit) {
+    Tile(Modifier.fillMaxWidth().focusAt(focus), radius = 12.dp, zoom = 1.065f, options = options, click = click) { focused ->
         HighlightFilm(film, focused)
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(.715f)) {

@@ -178,7 +178,9 @@ function update(next) {
         notice((saving ? '' : '投影已更新 · ') + preferences[op].name + (m[op] ? '已开启' : '已关闭'))
     }
     if (sheetPid && sheetPid !== p?.pid) closeSheet()
-    if (overlay === 'queue' && old.queueVersion !== next.queueVersion) openQueue().catch(failed)
+    if (overlay === 'queue' && (old.queueVersion !== next.queueVersion || p?.pid !== before?.pid ||
+        p?.seriesFirst !== before?.seriesFirst || p?.after !== before?.after || p?.playing !== before?.playing))
+        openQueue().catch(failed)
     if (overlay === 'diagnostics') $('#metrics').innerHTML = diagnostics(p)
     if (overlay === 'volume') updateVolume(p)
     if (overlay === 'timer') $('#remaining').textContent = remaining(m.timer)
@@ -564,15 +566,42 @@ function showDetail() {
 async function openQueue() {
     const before = sheetSerial, currentPage = pageSerial, data = await call('queue')
     if (before !== sheetSerial || currentPage !== pageSerial) return
-    const rows = data.items.map((item,i) =>
+    const p = state.player
+    const opened = new Set(Array.from(sheet.querySelectorAll('details[open]'), el => el.dataset.group))
+    const folder = (id, summary, body) => `<details class="ar-series" data-group="${id}" ${opened.has(String(id)) ? 'open' : ''}>
+        <summary>${summary}</summary>${body}</details>`
+    const row = (item,i) =>
         `<div class="ar-item"><span class="ar-light">${i + 1}</span><div class="ar-flex"><div class="ar-name">${esc(item.title)}</div>
         <div class="ar-meta">${join(item.episode,item.by)}</div></div>${state.manager ?
             (i > 0 ? small('first:' + item.id,'置顶 ' + item.title,'first') : '') +
             small('dequeue:' + item.id,'移除 ' + item.title,'close') + small('playItem:' + item.id,'立即播放 ' + item.title,'play') : ''}</div>`
-    ).join('')
+    const groups = new Map()
+    data.items.forEach((item,i) => {
+        const id = item.current ? 'active' : item.group
+        if (!groups.has(id)) groups.set(id, {name:item.title, rows:[]})
+        groups.get(id).rows.push(row(item,i))
+    })
+    let rows = ''
+    if (p?.count > 1) {
+        const current = groups.get('active')?.rows || []
+        groups.delete('active')
+        const next = data.items[0]
+        const following = p.after === 'PAUSE' ? '本集结束后暂停' :
+            p.after === 'SERIES' ? '连播 ' + p.nextEpisode :
+            next ? '接播 ' + (next.current ? next.episode : next.title) : '本集结束后停止'
+        const controls = state.manager ? picks(plain('seriesFirst:0','待播优先','',on(!p.seriesFirst)) +
+            plain('seriesFirst:1','本剧优先','',on(p.seriesFirst)),'lines') : ''
+        rows += folder('active',`<span class="ar-name">${join(status(p),p.title)}</span>
+            <span class="ar-meta">${join(p.episode + ' / 共 ' + p.count + ' 集',following,current.length ? current.length + ' 集待播' : '')}</span>`,
+            controls + (controls ? '' : desc(p.seriesFirst ? '本剧优先' : '待播优先')) + current.join(''))
+    }
+    for (const [id,group] of groups) {
+        rows += group.rows.length === 1 ? group.rows[0] :
+            folder(id,join(group.name,group.rows.length + ' 集待播'),group.rows.join(''))
+    }
     const top = sheet.scrollTop
     const refresh = overlay === 'queue'
-    show('queue','一起点播 · ' + data.items.length, rows ? desc('当前影片结束后按顺序接播。睡眠定时优先，停止播放后保留队列。') +
+    show('queue','一起点播 · ' + data.items.length, rows ? (p?.count > 1 ? '' : desc('当前影片结束后按顺序接播，睡眠定时优先。')) +
         rows + plain('nav:1','再去找片','ar-alt ar-wide') :
         empty('queue','还没有待播影片','在找片页点 ＋，和朋友一起安排接下来要看的影片。',plain('nav:1','去找片','ar-primary')))
     if (refresh) sheet.scrollTop = top
@@ -761,6 +790,7 @@ async function action(raw) {
                     desc('当前浏览器没有保存连接。建议用系统浏览器扫码，并允许保存网站数据。')) +
                 desc('仅在可信局域网使用，连接未加密。') + plain('disconnect','断开并忘记','ar-wide ar-danger'))
         case 'queue': return openQueue()
+        case 'seriesFirst': return playerCall(op,{enabled:a === '1'})
         case 'first': case 'dequeue':
             await call(op,{item:+a})
             if (overlay === "queue") return openQueue()
@@ -798,8 +828,8 @@ async function action(raw) {
         case 'timer':
             return show(op,'睡眠定时',`<p class="ar-desc" id="remaining">${remaining(m.timer)}</p>` +
                 picks([30,60,90].map(n => plain('sleep:' + n,n + ' 分钟')).join('')) +
-                picks(plain('sleep:-1','本集结束后停止','',on(m.timer === -1)) + plain('sleep:0','关闭定时','',on(!m.timer)),'lines') +
-                desc('到时结束播放，保留待播列表。断开手机不影响定时。'),true)
+                picks(plain('sleep:-1','本集结束后暂停','',on(m.timer === -1)) + plain('sleep:0','关闭定时','',on(!m.timer)),'lines') +
+                desc('到时暂停并停留在播放页面，保留待播列表。断开手机不影响定时。'),true)
         case 'sleep': return closeAfter(playerCall('timer',{minutes:+a}),+a ? '已设置睡眠定时' : '已关闭定时')
         case 'keyboard':
             show('keyboard','手机键盘','<p class="ar-desc" id="keyboardTip"></p>' +

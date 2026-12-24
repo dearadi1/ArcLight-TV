@@ -288,6 +288,8 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
             }
             if (intro != null) LaunchArtwork(intro, settings != null, Modifier.matchParentSize())
             RemotePanel(vm.remote)
+            if (vm.showingQueue) QueueSheet(vm) { vm.showingQueue = false }
+            if (vm.queueVersions.isNotEmpty()) QueueVersionSheet(vm)
             if (confirmExit) {
                 // Only the folders named at the time of the prompt can be removed.
                 val folders = remember { vm.exitFolders() }

@@ -33,6 +33,7 @@ import tv.arclight.download.OfflineMeta
 import tv.arclight.download.SavedItem
 import tv.arclight.download.WAIT_FOR_DOWNLOAD
 import tv.arclight.download.playbackCopy
+import tv.arclight.remote.AfterEpisode
 
 /** All player and MediaSession calls are confined to the composition's main thread. */
 class Playback(private val vm: Theater, val initial: Viewing, private val scope: CoroutineScope) {
@@ -118,6 +119,11 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         private set
     var ended by mutableStateOf(false)
         private set
+    var sleepPaused by mutableStateOf(false)
+        private set
+    internal val plan get() = vm.remote.plan
+    internal var seriesFirst by mutableStateOf(false)
+    internal val afterEpisode get() = plan.afterEpisode(usableNext() != null, seriesFirst)
     var tip by mutableStateOf("")
         private set
     var captions by mutableStateOf<List<Cue>>(emptyList())
@@ -153,7 +159,11 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
             // or track change. Only a new load or a replay arms the notice.
             if (!firstFramePending || released) return
             firstFramePending = false
-            if (!initial.demo) videoStart++
+            if (!initial.demo) {
+                videoStart++
+                // Direct selection and series autoplay can reach a queued episode first.
+                if (vm.viewing === initial) plan.started(choice)
+            }
         }
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             speed = playbackParameters.speed
@@ -247,9 +257,9 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
             .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         firstFramePending = true
         player.setMediaSource(source, progress)
-        player.playWhenReady = !inBackground
+        player.playWhenReady = !inBackground && !sleepPaused
         prepared = true
-        vm.offline.setWatching(!inBackground, episodeId)
+        vm.offline.setWatching(player.playWhenReady, episodeId)
         player.prepare()
         report("prepare")
     }
@@ -288,6 +298,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         if (started) progress = player.currentPosition.coerceAtLeast(0)
         buffered = player.bufferedPosition.coerceAtLeast(progress)
         if (player.duration > 0) length = player.duration
+        if (player.playWhenReady) sleepPaused = false
         playing = phase != Phase.PAUSED
         // While seeking in pause, BUFFERING must not toggle the compact UI or close a user's controls.
         paused = started && state != Player.STATE_ENDED && !player.playWhenReady && !inBackground
@@ -401,6 +412,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         }
         switchJob?.cancel()
         save()
+        sleepPaused = false
         attempted.clear()
         attemptedIds.clear()
         if (!keep) changes = 0
@@ -424,12 +436,18 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         creditsUsed = false
     }
 
-    private fun usableNext(): Choice? {
+    internal fun usableNext(): Choice? {
         val next = nextEpisode ?: return null
         val local = vm.offline.entries.value.playbackCopy(next)
         // A jump out of a local episode must not silently start streaming.
         if (local?.playable == false || local == null && (initial.downloadsOnly || saved != null)) return null
         return next
+    }
+
+    internal fun continueSeries() {
+        if (!ended || sleepPaused || released || inBackground) return
+        val next = usableNext() ?: return
+        if (afterEpisode == AfterEpisode.SERIES) choose(next, keep = false)
     }
 
     private fun availableSkip(): SkipPart? {
@@ -439,7 +457,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         val marks = options.marks.resolve(sourceMarks, length)
         return when (marks.at(player.currentPosition, length)) {
             SkipPart.INTRO -> SkipPart.INTRO.takeIf { !introUsed && player.isCurrentMediaItemSeekable }
-            SkipPart.CREDITS -> SkipPart.CREDITS.takeIf { !creditsUsed && !vm.remote.plan.overrideCredits && usableNext() != null }
+            SkipPart.CREDITS -> SkipPart.CREDITS.takeIf { !creditsUsed && afterEpisode == AfterEpisode.SERIES }
             null -> null
         }
     }
@@ -486,8 +504,17 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         }
     }
 
+    internal fun pauseForSleep() {
+        sleepPaused = true
+        wasPlaying = false
+        player.pause()
+        // Keep a decodable frame on screen. Continuing from here can finish the episode normally.
+        if (ended && length > 0 && player.isCurrentMediaItemSeekable) seekTo(length)
+    }
+
     fun toggle() {
         if (searching || failure.isNotEmpty()) return
+        sleepPaused = false
         if (ended) {
             ended = false
             resetSkips()
@@ -526,7 +553,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
     fun stopForBackground() {
         if (released || inBackground) return
         inBackground = true
-        wasPlaying = player.playWhenReady || searching
+        wasPlaying = !sleepPaused && (player.playWhenReady || searching)
         player.pause()
         vm.offline.setWatching(false)
         save()
@@ -535,7 +562,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
     fun foreground() {
         if (released || !inBackground) return
         inBackground = false
-        if (wasPlaying && !ended && !searching && failure.isEmpty()) player.play()
+        if (!vm.remote.sleepIfDue(this) && wasPlaying && !ended && !searching && failure.isEmpty()) player.play()
     }
 
     fun release() {

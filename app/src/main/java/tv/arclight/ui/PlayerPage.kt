@@ -99,17 +99,23 @@ private fun PlayerSession(vm: Theater, viewing: Viewing) {
             c.release()
         }
     }
-    LaunchedEffect(c) { while (true) { delay(250); c.tick() } }
+    LaunchedEffect(c) {
+        while (true) {
+            delay(250)
+            c.tick()
+            vm.remote.sleepIfDue(c)
+        }
+    }
 
     var bar by remember(c.choice) { mutableStateOf(PlayerBar.OPENING) }
     var activity by remember { mutableIntStateOf(0) }
     val panes = remember(c.choice) { mutableStateListOf<PlayerPane>() }
     val pane = panes.lastOrNull()
     var restore by remember { mutableStateOf<PlayerPane?>(null) }
-    if (c.ended) {
+    if (c.ended && !c.sleepPaused) {
         // Re-evaluate if another phone replaces the front item while its details are loading.
         val plan = vm.remote.plan
-        LaunchedEffect(plan.items.firstOrNull()?.id, plan.atEnd) { vm.remote.finished(c) }
+        LaunchedEffect(c.choice, plan.items.firstOrNull()?.id, plan.atEnd, c.seriesFirst) { vm.remote.finished(c) }
     }
     val scrubbing = seeker.target != null
     // One captured key belongs to one episode even if the next starts before key-up.
@@ -345,7 +351,7 @@ private fun PlayerSession(vm: Theater, viewing: Viewing) {
                 Label(hint + if (shortcut == SkipPart.INTRO) "跳过片头" else "播放下一集", 14, Ink, true)
             }
         }
-        val drawer = pane?.takeUnless { it == PlayerPane.DOWNLOAD || it == PlayerPane.SOURCES }
+        val drawer = pane?.takeUnless { it == PlayerPane.DOWNLOAD || it == PlayerPane.SOURCES || it == PlayerPane.QUEUE }
         AnimatedContent(drawer, Modifier.align(Alignment.CenterEnd), transitionSpec = {
             if (motion) (fadeIn(tween(165)) + slideInHorizontally(tween(215, easing = LinearOutSlowInEasing)) { it / 26 })
                 .togetherWith(fadeOut(tween(120))) else EnterTransition.None.togetherWith(ExitTransition.None)
@@ -381,6 +387,7 @@ private fun PlayerSession(vm: Theater, viewing: Viewing) {
     when (pane) {
         PlayerPane.SOURCES -> AlternativesSheet(vm, c.choice, ::close) { next, keep -> c.choose(next, keep, preferLocal = false) }
         PlayerPane.DOWNLOAD -> DownloadSheet(c.choice, ::close)
+        PlayerPane.QUEUE -> QueueSheet(vm, c, ::close)
         else -> Unit
     }
 }
