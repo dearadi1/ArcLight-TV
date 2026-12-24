@@ -69,17 +69,19 @@ class LaunchAndPlayerTest {
         }
     }
 
-    @Test fun bothEndpointsAreSharpAndTheFadeCannotCutOffTravel() {
+    @Test fun bothEndpointsAreSharpAndHomeFadesInDuringTravel() {
         for (t in listOf(-.1f, 0f, 1f, 1.05f, 2f)) {
             val at = path.pose(t)
             assertEquals(Offset.Zero, at.trail)
             assertEquals(1f, at.along)
             assertEquals(1f, at.across)
         }
-        assertEquals(1f, path.pose(.99f).veil)
-        assertEquals(1f, path.pose(1f).veil)
-        assertEquals(.5f, path.pose(1f + .5f * INTRO_SETTLE_MS / INTRO_TRAVEL_MS).veil, .001f)
-        assertEquals(0f, path.pose(1f + INTRO_SETTLE_MS.toFloat() / INTRO_TRAVEL_MS).veil)
+        assertEquals(1f, path.pose(.2f).veil)
+        assertEquals(.5f, path.pose(.6f).veil, .001f)
+        assertTrue(path.pose(.6f).translation != path.pose(1f).translation)
+        assertTrue(path.pose(.95f).veil < .02f)
+        assertEquals(0f, path.pose(1f).veil)
+        assertEquals(0f, path.pose(1.25f).veil)
         val stay = LaunchPath(display, Rect(863f, 508f, 1057f, 572f)).pose(.5f)
         assertEquals(Offset.Zero, stay.trail)
         assertEquals(1f, stay.along)
@@ -128,14 +130,12 @@ class LaunchAndPlayerTest {
         var old = LaunchPose()
         var glint = launchGlint(0f)
         var flights = 0
+        var overlapping = 0
         for (i in 0..90) {
             clock.frame(i * 250_000_000L, path)
             val at = path.pose(clock.travel)
             if (at.speed > 0f) flights++
-            if (at.veil < 1f) {
-                assertEquals(path.pose(1f).translation, old.translation)
-                assertEquals(0f, old.speed)
-            }
+            if (at.veil > 0f && at.veil < 1f && at.speed > 0f) overlapping++
             assertTrue((old.translation - at.translation).getDistance() < 70f)
             assertTrue(old.veil - at.veil in 0f..0.15f)
             val light = launchGlint(clock.revealMs)
@@ -145,6 +145,9 @@ class LaunchAndPlayerTest {
         }
         assertTrue(clock.finished)
         assertTrue(flights >= 24)
+        assertTrue(overlapping >= 18)
+        assertEquals(0f, old.veil)
+        assertEquals(path.pose(1f).translation, old.translation)
         assertEquals(path.pose(2f), old)
     }
 
