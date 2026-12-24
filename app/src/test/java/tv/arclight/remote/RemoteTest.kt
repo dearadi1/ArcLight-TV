@@ -11,8 +11,16 @@ import java.net.InetAddress
 class RemoteTest {
     private var now = 50L
     private val allowed = mutableSetOf<String>()
-    private val access = RemoteAccess({ now }, { it in allowed }) { key, value ->
-        if (value) allowed.add(key) else allowed.remove(key)
+    private val remembered = mutableMapOf<String, String>()
+    private val access = RemoteAccess({ now }, { it in allowed },
+        { key, token -> remembered[key] == digest(token) }) { peer, value ->
+        if (value) {
+            allowed.add(peer.device)
+            remembered[peer.device] = digest(peer.token)
+        } else {
+            allowed.remove(peer.device)
+            remembered.remove(peer.device)
+        }
     }
     private val proof = secret()
     private fun enter(ticket: String = access.issue(), session: String = "", proof: String = this.proof) =
@@ -72,7 +80,7 @@ class RemoteTest {
         }
     }
 
-    @Test fun trustRequiresTvConsentPlusFreshScanAndOnlyTheDigestIsRemembered() {
+    @Test fun trustRequiresConsentAndBothCredentialsAfterRestart() {
         val guest = requireNotNull(enter())
         access.grant(guest, true)
         assertTrue(allowed.isEmpty())
@@ -82,9 +90,16 @@ class RemoteTest {
         access.grant(again, true, true)
         assertEquals(setOf(digest(proof)), allowed)
         assertFalse(proof in allowed)
-        access.disconnect(again, forget = false)
-        assertNull(enter("", again.token))
+        access.clear()
+        assertNull(enter("", again.token, secret()))
+        assertNull(enter("", secret()))
         assertNull(enter(""))
+        val restored = requireNotNull(enter("", again.token))
+        assertTrue(restored.manager)
+        access.clear()
+        allowed.clear() // TV grant expired or was revoked while the phone was away
+        assertNull(enter("", again.token))
+        allowed.add(digest(proof))
         assertFalse(requireNotNull(enter(proof = secret())).manager)
         val trusted = requireNotNull(enter())
         assertTrue(trusted.manager)
@@ -93,6 +108,42 @@ class RemoteTest {
         val anonymous = requireNotNull(enter(proof = "short"))
         access.grant(anonymous, true, true)
         assertTrue(allowed.isEmpty())
+    }
+
+    @Test fun rescanningReusesOneDeviceAndNeverCombinesTwoIphonesByName() {
+        fun scan(device: String) = requireNotNull(access.enter(access.issue(), "", device, "iPhone"))
+        val a = scan(proof)
+        access.grant(a, true)
+        val prior = Caller(a)
+        val b = scan(secret())
+        assertFalse(b.manager)
+        assertNotEquals(a.name, b.name)
+        assertSame(a, scan(proof))
+        assertEquals(2, access.peers.size)
+        assertTrue(a.manager)
+        assertSame(a, access.peers.last())
+        assertThrows(RemoteError::class.java) { prior.check() }
+        assertNull(enter("", a.token, secret()))
+        access.leave(a, a.connection)
+        assertSame(a, scan(proof))
+        assertEquals(2, access.peers.size)
+        access.disconnect(a)
+        assertNull(enter("", a.token))
+        assertFalse(scan(proof).manager)
+    }
+
+    @Test fun rememberedBrowserCanReturnForTwelveHoursButAnonymousTabExpiresInTenMinutes() {
+        val known = requireNotNull(enter())
+        val anonymous = requireNotNull(enter(proof = ""))
+        access.leave(known, known.connection)
+        access.leave(anonymous, anonymous.connection)
+        now += 600_000
+        assertNull(enter("", anonymous.token, ""))
+        now += 11 * 60 * 60_000 + 49 * 60_000
+        assertSame(known, enter("", known.token))
+        access.leave(known, known.connection)
+        now += 12 * 60 * 60_000
+        assertNull(enter("", known.token))
     }
 
     @Test fun aLateCloseCannotDisconnectANewSocketAndRejoinWindowIsLimited() {
@@ -105,23 +156,34 @@ class RemoteTest {
         assertTrue(peer.online)
         access.leave(peer, peer.connection)
         assertNull(access.current(peer.token))
-        now += 599_999
+        now += 12 * 60 * 60_000 - 1
         assertSame(peer, enter("", peer.token))
         access.leave(peer, peer.connection)
-        now += 600_000
+        now += 12 * 60 * 60_000
         assertNull(enter("", peer.token))
     }
 
     @Test fun limitIsPerSessionAndHasABoundedBurst() {
         val first = requireNotNull(enter())
-        repeat(7) { assertNotNull(enter()) }
-        assertNull(enter())
+        repeat(7) { assertNotNull(enter(proof = secret())) }
+        assertNull(enter(proof = secret()))
+        assertSame(first, enter())
+        assertEquals(8, access.peers.size)
         repeat(30) { assertTrue(first.allow(now)) }
         assertFalse(first.allow(now + 79))
         assertTrue(first.allow(now + 80))
-        assertTrue(access.peers.last().allow(now))
+        assertTrue(access.peers.first().allow(now))
         access.disconnect(first)
         assertNotNull(enter())
+    }
+
+    @Test fun originalPosterIsPreferredAndBackupRespectsImagePolicy() {
+        val film = Film("a", "测试", "1", "片名", poster = "http://fixture.invalid/original",
+            backdrop = "https://fixture.invalid/backdrop")
+        assertEquals(listOf(film.backdrop), film.coverCandidates(false).map { it.toString() })
+        assertEquals(listOf(film.poster, film.backdrop), film.coverCandidates(true).map { it.toString() })
+        assertEquals(1, film.copy(poster = film.backdrop).coverCandidates(false).size)
+        assertTrue(film.copy(backdrop = "not an address").coverCandidates(false).isEmpty())
     }
 
     private fun choice(id: String, episode: Int = 0): Choice {

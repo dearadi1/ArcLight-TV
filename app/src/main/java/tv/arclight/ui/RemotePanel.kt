@@ -100,6 +100,16 @@ private fun PairingCode(hub: RemoteHub) {
 @Composable
 internal fun RemotePanel(hub: RemoteHub) {
     if (!hub.panel) return
+    if (!hub.enabled) {
+        Sheet("开启手机遥控？", hub::dismiss) {
+            Label("开启后，弧光在前台时可用同一局域网的手机控制。连接未加密，请只在可信网络使用。", 15, Secondary, lines = 5)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Action("取消", modifier = Modifier.focusRequester(rememberInitialFocus()), onClick = hub::dismiss)
+                Action("开启并显示二维码", Mark.QR, primary = true, keepLabel = true) { hub.setServiceEnabled(true) }
+            }
+        }
+        return
+    }
     var managing by remember { mutableStateOf(false) }
     val layout = LocalLayout.current
     val back = { if (managing) managing = false else hub.dismiss() }
@@ -110,16 +120,16 @@ internal fun RemotePanel(hub: RemoteHub) {
             Action("重试", Mark.REFRESH, Modifier.focusRequester(first), keepLabel = true, onClick = hub::open)
         } else if (hub.address.isEmpty()) {
             Label("正在连接局域网…", 16, Secondary)
-            Action("取消", modifier = Modifier.focusRequester(first), onClick = hub::stop)
+            Action("收起", modifier = Modifier.focusRequester(first), onClick = hub::dismiss)
         } else if (managing) {
             Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Label("仅授权自己的手机。信任后 30 天内用同一浏览器扫码可自动恢复管理权限。", 14, Secondary, lines = 3)
+                Label("只信任自己的手机。开启遥控服务后，已信任的浏览器 30 天内可从收藏的网址直接恢复管理权限。", 14, Secondary, lines = 3)
                 if (hub.devices.isEmpty()) Label("尚无手机连接", 16)
                 hub.devices.forEach { device ->
                     key(device.peer) {
                         val role = when {
-                            device.trusted -> "已信任"
+                            device.trusted -> "已信任 · 免扫码"
                             device.manager -> "本次管理"
                             else -> "访客"
                         }
@@ -128,7 +138,7 @@ internal fun RemotePanel(hub: RemoteHub) {
                             if (!device.manager) Action("允许管理", small = true) { hub.grant(device, true) }
                             if (device.manager) Action("改为访客", small = true) { hub.grant(device, false) }
                             if (!device.trusted && device.peer.device.isNotEmpty())
-                                Action("信任 30 天", small = true) { hub.grant(device, true, true) }
+                                Action("信任并免扫码 30 天", small = true) { hub.grant(device, true, true) }
                             Action("断开并取消信任", small = true, caution = true) { hub.revoke(device) }
                         }
                     }
@@ -140,11 +150,13 @@ internal fun RemotePanel(hub: RemoteHub) {
             val controls: @Composable () -> Unit = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Label("同一网络扫码，浏览器直接点播", 17, bold = true, lines = 2)
+                    Label("已连接过的手机可打开收藏的网址", 14, Secondary, lines = 2)
+                    Label(hub.address + "/", 15, Accent)
                     Label("访客可找片和控制播放，管理片库和设置需在这里授权。连接使用明文，请只在可信局域网开启。", 14, Secondary, lines = 4)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Action("管理手机 · " + hub.devices.count { it.online }, modifier = Modifier.focusRequester(first),
                             small = true) { managing = true }
-                        Action("关闭服务", small = true, caution = true, onClick = hub::stop)
+                        Action("关闭服务", small = true, caution = true) { hub.setServiceEnabled(false) }
                         Action("收起", small = true, onClick = hub::dismiss)
                     }
                 }

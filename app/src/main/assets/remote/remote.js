@@ -79,6 +79,7 @@ const empty = (i, name, body, action = '') =>
 
 let state, tab = 0, overlay = '', sheetPid, focusBefore, lastWarning = 0
 let toastTimer, previewUrl, file, preview, selection, query = '', term = '', chart = '', library = 'history'
+let setting = null
 let editing = false, selected = new Set(), items = new Map(), listPage = 0
 let pageSerial = 0, sheetSerial = 0, filmSerial = 0, listSerial = 0
 const remote = connectRemote(update, disconnected)
@@ -114,7 +115,7 @@ function closeSheet() {
     mask.hidden = true
     header.inert = page.inert = footer.inert = false
     if (previewUrl) URL.revokeObjectURL(previewUrl)
-    previewUrl = file = preview = selection = null
+    previewUrl = file = preview = selection = setting = null
     if (focusBefore?.isConnected) focusBefore.focus({preventScroll:true})
     focusBefore = null
 }
@@ -136,10 +137,16 @@ function resetContent() {
     page.contentKey = null
     page.replaceChildren()
 }
-function disconnected(ended, retries) {
+function disconnected(ended, retries, replaced) {
     state = null
     resetContent()
     header.hidden = footer.hidden = true
+    if (replaced || (ended && remote.saved())) {
+        page.innerHTML = empty('device', replaced ? '这台手机已在另一页连接' : '遥控连接已结束',
+            replaced ? '另一页正在控制投影。你可以回到那一页，也可以在这里继续。' : '请确认投影已开启手机遥控，信任的浏览器可以再次连接。',
+            plain('reopen', replaced ? '在此页继续' : '重新连接', 'ar-primary'))
+        return
+    }
     page.innerHTML = ended
         ? empty('scan', '请重新扫码连接', '在投影上打开「手机遥控」，用连接同一局域网的手机扫描新码。')
         : empty(retries < 7 ? 'loading' : 'off', retries < 7 ? '正在重新连接' : '暂时无法连接',
@@ -165,6 +172,11 @@ function update(next) {
     }
     if (roleChange) return
     const p = next.player, before = old.player, m = next.manage
+    if (overlay === 'setting' && setting && m[setting.op] !== setting.current) {
+        const { op, saving } = setting
+        closeSheet()
+        notice((saving ? '' : '投影已更新 · ') + preferences[op].name + (m[op] ? '已开启' : '已关闭'))
+    }
     if (sheetPid && sheetPid !== p?.pid) closeSheet()
     if (overlay === 'queue' && old.queueVersion !== next.queueVersion) openQueue().catch(failed)
     if (overlay === 'diagnostics') $('#metrics').innerHTML = diagnostics(p)
@@ -206,48 +218,71 @@ function navigate(index) {
 }
 
 // The TV resolves image IDs. A phone never receives a provider URL, header or media stream.
-const covers = new Map(), inFlight = new Set()
+const covers = new Map(), inFlight = new Set(), queued = new Set()
 let coverEpoch = 0
+const pendingCover = 'img[data-cover]:not([src])'
 const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
-    for (const {target, isIntersecting} of entries) if (isIntersecting) {
-        observer.unobserve(target)
-        getCover(target)
+    for (const {target, isIntersecting} of entries) {
+        const img = target.querySelector(pendingCover)
+        if (!img) continue
+        if (isIntersecting) queued.add(img)
+        else queued.delete(img)
     }
+    loadCovers()
 }, { rootMargin: '120px' }) : null
 const picture = item => item.image ? `<img class="artwork" data-cover="${esc(item.key)}" alt="" hidden>` : ''
 const thumb = item => `<span class="ar-pic">${icon('film',19)}${picture(item)}</span>`
 function watchCovers() {
     observer?.disconnect()
-    document.querySelectorAll('img[data-cover][hidden]').forEach(img => observer ? observer.observe(img) : getCover(img))
+    queued.clear()
+    // The image is hidden until it decodes. Observe the visible slot, which has a layout box.
+    document.querySelectorAll(pendingCover).forEach(img => {
+        if (!observer || covers.has(img.dataset.cover)) queued.add(img)
+        else observer.observe(img.parentElement)
+    })
+    loadCovers()
 }
 function clearCovers() {
     observer?.disconnect()
-    covers.forEach(url => { if (url) URL.revokeObjectURL(url) })
+    queued.clear()
+    covers.forEach(url => URL.revokeObjectURL(url))
     covers.clear()
     inFlight.clear()
     coverEpoch++
 }
-async function getCover(img) {
-    const id = img.dataset.cover
-    if (inFlight.has(id)) return
-    if (!covers.has(id)) {
-        if (inFlight.size >= 2) return
-        inFlight.add(id)
-        const epoch = coverEpoch
-        let data
-        try { data = await sendFile('cover', null, id) } catch { /* A failed poster keeps its local placeholder. */ }
-        if (epoch !== coverEpoch) return
-        inFlight.delete(id)
-        covers.set(id, data ? URL.createObjectURL(data) : '')
+function loadCovers() {
+    for (const img of queued) {
+        if (!img.isConnected) { queued.delete(img); continue }
+        const id = img.dataset.cover
+        const url = covers.get(id)
+        if (url) {
+            queued.delete(img)
+            observer?.unobserve(img.parentElement)
+            img.onload = () => { img.hidden = false }
+            img.src = url
+        } else if (!inFlight.has(id) && inFlight.size < 2) {
+            inFlight.add(id)
+            getCover(id, coverEpoch)
+        }
+    }
+}
+async function getCover(id, epoch) {
+    let data
+    try { data = await sendFile('cover', null, id) } catch { /* Leave the placeholder on failure. */ }
+    if (epoch !== coverEpoch) return
+    inFlight.delete(id)
+    if (data) {
+        covers.set(id, URL.createObjectURL(data))
         if (covers.size > 80) {
             const first = covers.keys().next().value
-            if (covers.get(first)) URL.revokeObjectURL(covers.get(first))
+            URL.revokeObjectURL(covers.get(first))
             covers.delete(first)
         }
-        watchCovers()
+    } else {
+        // Don't poison the cache for later searches if a provider was briefly unavailable.
+        for (const img of queued) if (img.dataset.cover === id) queued.delete(img)
     }
-    const url = covers.get(id)
-    if (url && img.isConnected) { img.src = url; img.hidden = false }
+    loadCovers()
 }
 function status(p) {
     return p.failure ? '播放失败' : p.searching ? '正在换源' : p.ended ? '播放完毕' :
@@ -542,6 +577,53 @@ async function openQueue() {
         empty('queue','还没有待播影片','在找片页点 ＋，和朋友一起安排接下来要看的影片。',plain('nav:1','去找片','ar-primary')))
     if (refresh) sheet.scrollTop = top
 }
+const preferences = {
+    automatic: {
+        name:'卡顿时自动换源', icon:'source', hint:'持续卡顿时尝试其他线路',
+        on:'播放持续卡顿时，投影会尝试匹配同一版本和集数的其他线路。找不到合适线路时保留原线路。',
+        off:'卡顿时将保留当前线路。你仍可以在播放页手动换源。'
+    },
+    reduced: {
+        name:'减少动效', icon:'eye', hint:'减少投影界面的过渡动画',
+        on:'投影上的页面切换、焦点移动和背景过渡会更直接，不影响视频播放速度。',
+        off:'恢复投影界面可用的过渡动画和背景淡入效果。'
+    }
+}
+function preferenceRow(op) {
+    const {name, icon: symbol, hint} = preferences[op]
+    const enabled = state.manage[op]
+    const status = enabled ? '已开启' : '已关闭'
+    return btn(op, name + '，' + status, icon(symbol,21) +
+        `<span class="ar-flex"><span class="ar-name">${name}</span><span class="ar-meta">${hint}</span></span>
+        <span class="setting-state${enabled ? ' on' : ''}">${status}<span class="toggle"></span></span>`,
+        'preference', 'aria-haspopup="dialog"')
+}
+function editPreference(op) {
+    const current = state.manage[op], pref = preferences[op]
+    const verb = current ? '关闭' : '开启'
+    setting = { op, current, saving:false }
+    show('setting', verb + '「' + pref.name + '」？', desc(current ? pref.off : pref.on) +
+        foot('confirmSetting', '确认' + verb, '取消'))
+}
+async function confirmPreference() {
+    const change = setting
+    if (!change || change.saving || state.manage?.[change.op] !== change.current) return
+    const confirm = sheet.querySelector('[data-op="confirmSetting"]')
+    change.saving = confirm.disabled = true
+    confirm.textContent = '正在保存…'
+    try {
+        // A push can arrive before the acknowledgment. Never dismiss a newer dialog.
+        await call(change.op, { enabled:!change.current })
+        if (setting !== change) return
+        closeSheet()
+        notice(preferences[change.op].name + (change.current ? '已关闭' : '已开启'))
+    } catch (e) {
+        if (setting !== change) return
+        change.saving = confirm.disabled = false
+        confirm.textContent = change.current ? '确认关闭' : '确认开启'
+        throw e
+    }
+}
 function drawManagement() {
     const m = state.manage, p = state.player
     unchanged(page, `<div class="ar-headrow"><h2>管理</h2><span class="ar-light">更改将应用到投影</span></div>` +
@@ -550,8 +632,7 @@ function drawManagement() {
         title('播放与显示') + list(
             (p ? line('playerOptions','sliders','播放设置',p.title) + line('timer','moon','睡眠定时',remaining(m.timer)) +
                 line('diagnostics','chart','播放诊断') : '') +
-            line('automatic','source','卡顿时自动换源',m.automatic ? '已开启' : '已关闭') +
-            line('reduced','eye','减少动效',m.reduced ? '已开启' : '已关闭')) +
+            preferenceRow('automatic') + preferenceRow('reduced')) +
         title('本次连接') + list(line('session','device',state.name,m.trusted ? '已信任的浏览器' : '本次允许管理') +
             line('disconnect','off','断开手机','投影继续播放')))
 }
@@ -654,6 +735,7 @@ function confirmRemove() {
 async function action(raw) {
     const [op,a,b] = raw.split(':')
     if (op === 'leave') return remote.leave()
+    if (op === 'reopen') return location.reload()
     if (op === 'reconnect') return remote.reconnect()
     if (!state) return
     const p = state.player, m = state.manage
@@ -667,12 +749,17 @@ async function action(raw) {
         case 'nav': return navigate(+a)
         case 'close': return closeSheet()
         case 'disconnect':
-            return show('disconnect','断开这台手机？',desc('投影继续播放，定时和待播列表保留。再次连接请重新扫码。') + foot('leave','断开连接'))
+            return show('disconnect','断开并忘记这台手机？',desc('如需稍后继续，直接关闭网页即可。断开会清除本机连接和信任，下次需要重新扫码。投影继续播放。') + foot('leave','断开并忘记','取消',true))
         case 'session':
             return show('session','弧光投影',desc(`${state.name} · ${m ? m.trusted ? '已信任' : '本次管理' : '访客'}`) +
                 desc(m ? '你可以遥控投影、编辑片库、导入片源和修改播放设置。可在投影的「管理手机」中撤销权限。' :
                     '可以找片、点播和控制播放。要编辑片库、使用方向键或管理设置，请在投影打开「手机遥控 → 管理手机」，选择本机的「允许管理」。') +
-                desc('仅在可信局域网使用，连接未加密。退出弧光或关闭服务将断开所有手机。') + plain('disconnect','断开手机','ar-wide ar-danger'))
+                title('下次打开') + (remote.saved() ?
+                    desc('用同一浏览器收藏此页，或重新打开下方地址。' + (m?.trusted ?
+                        '信任期间，投影开启手机遥控后可免扫码连接。' : '服务保持开启时，关闭网页后 12 小时内可直接重连。')) +
+                    `<p class="remote-address">${esc(location.origin + '/')}</p>` :
+                    desc('当前浏览器没有保存连接。建议用系统浏览器扫码，并允许保存网站数据。')) +
+                desc('仅在可信局域网使用，连接未加密。') + plain('disconnect','断开并忘记','ar-wide ar-danger'))
         case 'queue': return openQueue()
         case 'first': case 'dequeue':
             await call(op,{item:+a})
@@ -786,7 +873,8 @@ async function action(raw) {
             if (op === 'pick') return choose('detail',item.key,{line:data.line,episode:+a})
             return choose(op === 'pickAdd' ? 'add' : 'play',item.key,{line:data.line,episode:data.episode,restart:op === 'restart'})
         }
-        case 'automatic': case 'reduced': return call(op,{enabled:!m[op]})
+        case 'automatic': case 'reduced': return editPreference(op)
+        case 'confirmSetting': return confirmPreference()
         case 'import': return showImport()
         case 'pasteConfig':
             return show('pasteConfig','粘贴 JSON 文本',desc('仅粘贴可信配置，局域网中以明文传输。') +

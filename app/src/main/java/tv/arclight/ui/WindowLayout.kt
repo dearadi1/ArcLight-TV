@@ -37,6 +37,7 @@ internal data class WindowLayout(val width: Dp, val height: Dp) {
     val bottomBar = if (!portrait) 0.dp else if (height < 600.dp) 76.dp else 88.dp
     val tabWidth = ((width - edge * 2 - 47.dp) / 5).coerceIn(36.dp, 51.dp)
     val contentWidth = (width - edge * 2).coerceAtLeast(0.dp)
+    val headerQr = if (portrait) contentWidth >= 248.dp else width >= 615.dp
     // The 268 dp transport needs 172 dp per side for the four options and a focus gap.
     val splitControls = contentWidth < 634.dp
     val posters = ((contentWidth.value + 4) / 140).toInt().coerceIn(1, 10)

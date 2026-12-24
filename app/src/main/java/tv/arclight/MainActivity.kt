@@ -40,10 +40,15 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import tv.arclight.data.Choice
 import tv.arclight.download.Quality
 import tv.arclight.ui.*
@@ -62,6 +67,12 @@ class MainActivity : ComponentActivity() {
         }
         val downloads = intent.getBooleanExtra("downloads", false)
         if (downloads) theater.open(Page.SAVED)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                theater.sources.filterNotNull().map { it.phoneRemote }.distinctUntilChanged()
+                    .collect { theater.remote.configure(it) }
+            }
+        }
         launch.active = savedInstanceState == null && !downloads && if (Build.VERSION.SDK_INT >= 26)
             ValueAnimator.areAnimatorsEnabled() else android.provider.Settings.Global.getFloat(
                 contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f

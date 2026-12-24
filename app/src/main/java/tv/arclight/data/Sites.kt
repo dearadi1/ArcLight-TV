@@ -84,6 +84,7 @@ data class Settings(
     val removeWatchedOnExit: Boolean = true,
     val wallpaper: Wallpaper = Wallpaper.CINEMA,
     val wallpaperFile: String = "",
+    val phoneRemote: Boolean = false,
 ) {
     val active get() = sites.filter { it.enabled && (allowHttp || it.api.isHttps) }
     fun serialize(): String = JSONObject()

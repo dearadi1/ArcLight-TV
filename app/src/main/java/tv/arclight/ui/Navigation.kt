@@ -155,7 +155,7 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, intro: LaunchIntro?
     val width = layout.tabWidth
     val room = 39.dp
     val phone = remember { FocusRequester() }
-    val showPhone = vm.app.online && layout.width >= 615.dp
+    val showPhone = vm.app.online && layout.headerQr
     val color by animateColorAsState(if (nav.focused == vm.page) Ink else Color(0x47FFFFFF),
         if (motion) tween(105) else snap(), label = "focus material")
     Box(Modifier.fillMaxWidth().safeDrawingPadding().height(layout.header).padding(horizontal = Edge)) {
@@ -166,7 +166,7 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, intro: LaunchIntro?
                 Spacer(Modifier.width(12.dp))
             }
             if (showPhone) {
-                IconAction("手机遥控", Mark.QR, Modifier.focusRequester(phone).focusProperties { left = nav.tab(vm.page) },
+                IconAction("手机遥控二维码", Mark.QR, Modifier.focusRequester(phone).focusProperties { left = nav.tab(vm.page) },
                     primary = vm.remote.address.isNotBlank(), small = true, onClick = vm.remote::open)
                 Spacer(Modifier.width(12.dp))
             }
@@ -251,8 +251,8 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
                 Symbol(Mark.SAVE, Accent, 17.dp)
                 Spacer(Modifier.width(10.dp))
             }
-            if (vm.app.online && layout.contentWidth >= 248.dp) {
-                IconAction("手机遥控", Mark.QR, primary = vm.remote.address.isNotBlank(), small = true, onClick = vm.remote::open)
+            if (vm.app.online && layout.headerQr) {
+                IconAction("手机遥控二维码", Mark.QR, primary = vm.remote.address.isNotBlank(), small = true, onClick = vm.remote::open)
                 Spacer(Modifier.width(10.dp))
             }
             Label(wallTime(), 16, Ink, true, spacing = .45f)

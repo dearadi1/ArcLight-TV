@@ -176,14 +176,18 @@ internal class RemoteWire(
                     var last = ""
                     while (isActive) {
                         val snapshot = withContext(ui) {
-                            if (stopped || !peer.online || peer.connection != connection) null else host.state(peer)
+                            when {
+                                peer.connection != connection -> json("expired" to true, "replaced" to true)
+                                stopped || !peer.online -> json("expired" to true)
+                                else -> json("state" to host.state(peer))
+                            }
                         }
-                        if (snapshot == null) {
-                            send(json("expired" to true).toString())
+                        if (snapshot.has("expired")) {
+                            send(snapshot.toString())
                             close(CloseReason(CloseReason.Codes.NORMAL, "closed"))
                             break
                         }
-                        val next = json("state" to snapshot).toString()
+                        val next = snapshot.toString()
                         if (last != next) { send(next); last = next }
                         delay(500)
                     }
@@ -198,7 +202,7 @@ internal class RemoteWire(
                                 !peer.allow(System.nanoTime() / 1_000_000)) null else Caller(peer)
                         }
                         if (caller != null && message.optString("op") == "leave") {
-                            withContext(ui) { caller.check(); host.access.disconnect(peer, forget = false) }
+                            withContext(ui) { caller.check(); host.access.disconnect(peer) }
                             send(json("expired" to true).toString())
                             break
                         }

@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowLayoutTest {
+    @Test fun narrowWindowsKeepPairingInTheSettingsHeader() {
+        assertTrue(WindowLayout(320.dp, 720.dp).headerQr)
+        assertTrue(WindowLayout(960.dp, 540.dp).headerQr)
+        assertFalse(WindowLayout(560.dp, 320.dp).headerQr)
+        assertFalse(WindowLayout(260.dp, 640.dp).headerQr)
+    }
+
     @Test fun reducedMotionOnlyRepositionsWhenTheFocusedCardLeavesTheUsableWidth() {
         assertNull(shelfStart(0, false, 6, 7))
         assertEquals(1, shelfStart(0, false, 7, 7))
