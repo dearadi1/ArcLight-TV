@@ -28,7 +28,11 @@ internal class DeviceWallpaper(private val context: Context, private val store: 
         choose(Wallpaper.DEVICE) { requireNotNull(context.contentResolver.openInputStream(uri)) }
     }
 
-    suspend fun choose(value: Wallpaper, open: (() -> InputStream)? = null) = withContext(Dispatchers.IO) {
+    suspend fun choose(
+        value: Wallpaper,
+        beforeSave: suspend () -> Unit = {},
+        open: (() -> InputStream)? = null,
+    ) = withContext(Dispatchers.IO) {
         changes.withLock {
             val image = if (value == Wallpaper.DEVICE) {
                 dir.mkdirs()
@@ -63,6 +67,7 @@ internal class DeviceWallpaper(private val context: Context, private val store: 
                         opts.inSampleSize *= 2
                     requireNotNull(BitmapFactory.decodeFile(image.path, opts)).recycle()
                 }
+                beforeSave()
                 store.wallpaper(value, image?.name.orEmpty())
                 saved = true
                 dir.listFiles()?.filter { it != image && privateImage.matches(it.name) }?.forEach { it.delete() }

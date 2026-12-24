@@ -1,0 +1,405 @@
+package tv.arclight.ui
+
+import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.*
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import tv.arclight.ArcLightApp
+import tv.arclight.MainActivity
+import tv.arclight.Theater
+import tv.arclight.remote.RemoteWire
+import tv.arclight.remote.json
+import tv.arclight.remote.secret
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+class RemoteInstrumentedTest {
+    private val http = OkHttpClient.Builder().readTimeout(12, TimeUnit.SECONDS).build()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    private fun scan(link: String): String {
+        val qr = pairingImage(link)
+        val pixels = IntArray(qr.width * qr.height)
+        qr.getPixels(pixels, 0, qr.width, 0, 0, qr.width, qr.height)
+        val image = RGBLuminanceSource(qr.width, qr.height, pixels)
+        return MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(image))).text
+    }
+
+    private inner class Phone(val address: String, ticket: String, session: String = "") : WebSocketListener(), java.io.Closeable {
+        private val frames = LinkedBlockingQueue<JSONObject>()
+        private var serial = 0
+        private val ws = http.newWebSocket(Request.Builder().url(address + "/live")
+            .header("Origin", address).build(), this)
+
+        init { send(json("ticket" to ticket, "session" to session, "proof" to secret(), "platform" to "Android")) }
+        private fun send(msg: JSONObject) { check(ws.send(msg.toString())) }
+        override fun onMessage(webSocket: WebSocket, text: String) { frames.offer(JSONObject(text)) }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            frames.offer(json("failed" to t.javaClass.simpleName))
+        }
+        fun until(label: String, accept: (JSONObject) -> Boolean): JSONObject {
+            val deadline = SystemClock.elapsedRealtime() + 18_000
+            while (SystemClock.elapsedRealtime() < deadline) {
+                val msg = frames.poll(1, TimeUnit.SECONDS) ?: continue
+                check(!msg.has("failed")) { "WebSocket failure: " + msg.optString("failed") }
+                if (accept(msg)) return msg
+            }
+            error("Timeout: " + label)
+        }
+        fun state(label: String, match: (JSONObject) -> Boolean): JSONObject =
+            until(label) { it.optJSONObject("state")?.let(match) == true }.getJSONObject("state")
+        fun request(op: String, vararg fields: Pair<String, Any?>, denied: Boolean = false): JSONObject {
+            val id = ++serial
+            send(json("op" to op, "id" to id, *fields))
+            val reply = until(op) { it.optInt("id") == id }
+            if (denied) {
+                assertTrue(op, reply.has("error"))
+                return reply
+            }
+            check(reply.has("result")) { op + ": " + reply.optString("error") }
+            return reply.getJSONObject("result")
+        }
+        override fun close() { ws.close(1000, "end") }
+    }
+
+    private fun await(label: String, ok: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 15_000
+        while (!ok()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timeout: " + label }
+            SystemClock.sleep(100)
+        }
+    }
+
+    // The API 24 AVD exposes LTE only. Its optional loopback transport lives in the test APK.
+    private inner class Endpoint(val activity: ActivityScenario<MainActivity>) {
+        val localOnly = InstrumentationRegistry.getArguments().getString("arcLoopback") == "true"
+        lateinit var vm: Theater
+        val hub get() = vm.remote
+        private var wire: RemoteWire? = null
+        val address get() = wire?.address ?: hub.address
+
+        fun use(test: Endpoint.() -> Unit) {
+            activity.onActivity { vm = ViewModelProvider(it)[Theater::class.java] }
+            try {
+                if (localOnly) {
+                    wire = RemoteWire(hub, "127.0.0.1", 18969)
+                    runBlocking { wire!!.start() }
+                }
+                test()
+            } finally {
+                activity.onActivity { hub.stop() }
+                wire?.stop()
+            }
+        }
+
+        fun issue(): String {
+            if (localOnly) {
+                var ticket = ""
+                activity.onActivity { ticket = hub.access.issue() }
+                return ticket
+            }
+            activity.onActivity { hub.open() }
+            await("new QR") {
+                check(hub.error.isEmpty()) { hub.error }
+                hub.ticket.isNotBlank()
+            }
+            return hub.ticket
+        }
+
+        fun grant(enabled: Boolean) {
+            await("device") { !hub.panel && (localOnly || hub.devices.size == 1) }
+            activity.onActivity {
+                if (localOnly) hub.access.grant(hub.access.peers.single(), enabled)
+                else hub.grant(hub.devices.single(), enabled)
+            }
+        }
+
+        fun revoke() = activity.onActivity {
+            if (localOnly) hub.access.disconnect(hub.access.peers.single())
+            else hub.revoke(hub.devices.single())
+        }
+    }
+
+    private fun withEndpoint(test: Endpoint.() -> Unit) {
+        ActivityScenario.launch(MainActivity::class.java).use { Endpoint(it).use(test) }
+    }
+
+    @Test fun scanControlAndRevoke() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        withEndpoint {
+            val ticket = issue()
+            val scan = scan(address + "/#" + ticket)
+            assertTrue(scan == address + "/#" + ticket)
+            for (path in listOf("/", "/connection.js", "/remote.js", "/remote.css", "/theme/orbit")) {
+                http.newCall(Request.Builder().url(address + path).build()).execute().use {
+                    assertEquals(path, 200, it.code)
+                    assertTrue(it.body.bytes().isNotEmpty())
+                    assertEquals("no-store", it.header("Cache-Control"))
+                }
+            }
+            Phone(address, scan.substringAfter('#')).use { phone ->
+                val session = phone.until("authenticated") { it.has("session") }.getString("session")
+                val visitor = phone.state("visitor") { !it.getBoolean("manager") }
+                assertFalse(visitor.has("manage"))
+                phone.request("list", "section" to "history", denied = true)
+                phone.request("type", "text" to "禁止", denied = true)
+                phone.request("key", "key" to "home", denied = true)
+                phone.request("wall", "wall" to "dawn", denied = true)
+                Phone(address, scan.substringAfter('#')).use { replay ->
+                    replay.until("used code refused") { it.optBoolean("expired") }
+                }
+                grant(true)
+                phone.state("management") { it.has("manage") }
+                phone.request("key", "key" to "home")
+                phone.request("list", "section" to "favorites")
+                Phone(address, "", session).use { resumed ->
+                    resumed.state("session restored") { it.has("manage") }
+                    phone.until("older socket closed") { it.optBoolean("expired") }
+                    grant(false)
+                    resumed.state("back to guest") { !it.has("manage") }
+                    resumed.request("list", "section" to "favorites", denied = true)
+                    revoke()
+                    resumed.until("disconnected") { it.optBoolean("expired") }
+                }
+                Phone(address, "", session).use { revoked ->
+                    revoked.until("revoked") { it.optBoolean("expired") }
+                }
+            }
+        }
+    }
+
+    @Test fun backgroundRevokesAllSessionsAndRejectsOldTokensAfterRestart() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        withEndpoint {
+            val original = issue()
+            val url = address
+            val token = Phone(url, original).use { phone ->
+                val id = phone.until("token") { it.has("session") }.getString("session")
+                grant(true)
+                phone.state("granted") { it.has("manage") }
+                activity.moveToState(Lifecycle.State.CREATED)
+                assertTrue(hub.address.isEmpty() && hub.ticket.isEmpty() && !hub.panel)
+                assertTrue(hub.devices.isEmpty() && hub.access.peers.isEmpty())
+                if (!localOnly) await("port closed") {
+                    runCatching {
+                        val test = Request.Builder().url(url + "/").header("Connection", "close").build()
+                        http.newCall(test).execute().use { it.code }
+                    }.isFailure
+                }
+                id
+            }
+            activity.moveToState(Lifecycle.State.RESUMED)
+            val next = issue()
+            assertTrue(next != original)
+            Phone(address, "", token).use { old -> old.until("old session") { it.optBoolean("expired") } }
+            Phone(address, next).use { fresh ->
+                fresh.state("guest again") { !it.has("manage") }
+                fresh.request("timer", "minutes" to 30, denied = true)
+            }
+        }
+    }
+
+    @Test fun uploadsStayPrivateAndApplyOnlyAfterReview() = runBlocking<Unit> {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        val app = instrumentation.targetContext.applicationContext as ArcLightApp
+        val original = app.sources.state.filterNotNull().first()
+        assumeTrue(original.sites.all { it.api.host == "127.0.0.1" } && !original.canUndo)
+        assumeTrue(original.wallpaper != tv.arclight.data.Wallpaper.DEVICE)
+        val config = """{"sites":[
+            {"key":"demo","name":"测试","type":1,"api":"https://demo.invalid/fixture","header":{"X-Example":"private-value"}},
+            {"key":"http","name":"明文","type":1,"api":"http://demo.invalid/clear"},
+            {"key":"demo","name":"重复","type":1,"api":"https://demo.invalid/fixture"},
+            {"key":"bad","name":"无效","type":7}]}""".toByteArray()
+        try {
+            withEndpoint {
+                val ticket = issue()
+                Phone(address, ticket).use { phone ->
+                    val token = phone.until("token") { it.has("session") }.getString("session")
+                    fun post(path: String, bytes: ByteArray, status: Int, origin: String = address,
+                             credential: String = token): String {
+                        val request = Request.Builder().url(address + "/" + path)
+                            .header("Origin", origin).header("X-Session", credential)
+                            .post(bytes.toRequestBody()).build()
+                        return http.newCall(request).execute().use {
+                            assertEquals(path, status, it.code)
+                            it.body.string()
+                        }
+                    }
+                    post("config", config, 403)
+                    post("picture", config, 403)
+                    grant(true)
+                    phone.state("manager") { it.has("manage") }
+                    post("config", config, 403, origin = "http://demo.invalid")
+                    post("config", config, 403, credential = secret())
+                    post("config", ByteArray(0), 413)
+                    post("config", "{".toByteArray(), 400)
+                    val raw = post("config", config, 200)
+                    assertFalse("headers and URLs must stay on TV", "private-value" in raw || "demo.invalid" in raw)
+                    val review = JSONObject(raw)
+                    assertEquals(1, review.getInt("http"))
+                    assertEquals(1, review.getInt("duplicate"))
+                    assertEquals(1, review.getInt("ignored"))
+                    assertEquals(1, review.getJSONArray("names").length())
+                    phone.request("preview", "url" to "http://demo.invalid", denied = true)
+                    phone.request("apply", "preview" to secret(), denied = true)
+                    assertEquals(original.sites, vm.settings.sites)
+                    phone.request("apply", "preview" to review.getString("id"))
+                    await("changed configuration") { vm.settings.sites.singleOrNull()?.key == "demo" }
+                    assertFalse(vm.settings.allowHttp)
+                    phone.request("apply", "preview" to review.getString("id"), denied = true)
+                    phone.request("undo")
+                    await("undo") { vm.settings.sites == original.sites && !vm.settings.canUndo }
+                    post("picture", config, 400)
+                    assertEquals(original.wallpaper, vm.settings.wallpaper)
+                    post("picture", requireNotNull(hub.asset("forest")), 200)
+                    await("device wallpaper") { vm.settings.wallpaperFile.isNotEmpty() }
+                    val image = requireNotNull(app.wallpaper.file(vm.settings.wallpaperFile))
+                    assertTrue(image.isFile)
+                    phone.request("wall", "wall" to original.wallpaper.id)
+                    await("restore background") { vm.settings.wallpaper == original.wallpaper && !image.exists() }
+                    grant(false)
+                    post("picture", config, 403)
+                }
+            }
+        } finally {
+            if (app.sources.state.filterNotNull().first().canUndo) app.sources.undo()
+            app.wallpaper.choose(original.wallpaper)
+        }
+    }
+
+    @Test fun separateSearchQueuePlaybackAndSleep() = runBlocking<Unit> {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        val app = instrumentation.targetContext.applicationContext as ArcLightApp
+        val original = app.sources.state.filterNotNull().first()
+        assumeTrue(original.sites.all { it.api.host == "127.0.0.1" } && !original.canUndo)
+        val fixture = app.network.importFrom("http://127.0.0.1:18758/sources.json", true)
+        val prefix = java.util.UUID.randomUUID().toString()
+        val demo = fixture.copy(sites = fixture.sites.map { it.copy(key = prefix + it.key) })
+        val keys = demo.sites.flatMap { site ->
+            listOf("short", "audio").map { tv.arclight.data.Film(site.key, site.name, it, "").key }
+        }
+        try {
+            app.sources.replace(demo, true)
+            app.sources.state.filterNotNull().first { it.active.size == 2 }
+            withEndpoint {
+                fun connect(): Phone {
+                    val ticket = issue()
+                    val phone = Phone(address, ticket)
+                    phone.state("visitor") { !it.getBoolean("manager") }
+                    await("consumed") { !hub.panel }
+                    return phone
+                }
+                fun Phone.find(term: String): String {
+                    request("search", "text" to term)
+                    var key = ""
+                    await("search " + term) {
+                        val list = request("list", "section" to "results")
+                        check(!list.toString().contains("127.0.0.1"))
+                        val rows = list.getJSONArray("items")
+                        if (rows.length() > 0) key = rows.getJSONObject(0).getString("key")
+                        key.isNotEmpty() && !list.getBoolean("running")
+                    }
+                    return key
+                }
+                connect().use { phone ->
+                    grant(true)
+                    phone.state("authorized") { it.has("manage") }
+                    activity.onActivity { vm.open(tv.arclight.Page.SEARCH) }
+                    phone.state("field focused") { it.getJSONObject("manage").optBoolean("typing") }
+                    phone.request("type", "text" to "湖畔来信")
+                    activity.onActivity { assertEquals("湖畔来信", vm.query) }
+                    phone.request("key", "key" to "right")
+                    phone.state("left the field") { !it.getJSONObject("manage").optBoolean("typing") }
+                    phone.request("type", "text" to "禁止", denied = true)
+                    val first = phone.find("湖畔来信")
+                    val detail = phone.request("detail", "key" to first)
+                    assertEquals(2, detail.getJSONArray("episodes").length())
+                    assertFalse(detail.toString().contains("127.0.0.1"))
+                    phone.request("favorite", "key" to first, "value" to true)
+                    await("favorite") { phone.request("list", "section" to "favorites").optInt("total") > 0 }
+                    phone.request("play", "key" to first)
+                    val info = phone.state("HLS") { it.optJSONObject("player")?.optLong("length") ?: 0 > 2000 }
+                        .getJSONObject("player")
+                    assertEquals("湖畔来信", info.getString("title"))
+                    val pid = info.getString("pid")
+                    phone.request("pause", "pid" to pid)
+                    phone.request("seek", "pid" to pid, "value" to 2300)
+                    phone.request("speed", "pid" to pid, "value" to 3)
+                    phone.request("volume", "pid" to pid, "value" to 55)
+                    val paused = phone.request("sync").getJSONObject("player")
+                    assertFalse(paused.getBoolean("playing"))
+                    assertEquals(55, paused.getInt("volume"))
+                    assertEquals(1.25, paused.getDouble("speed"), .01)
+                    assertTrue(paused.has("buffered") && paused.has("changes"))
+                    connect().use { guest ->
+                        val second = guest.find("双音轨测试")
+                        guest.request("play", "key" to first, denied = true)
+                        guest.request("add", "key" to second)
+                        guest.request("add", "key" to second, denied = true)
+                        guest.request("timer", "pid" to pid, "minutes" to -1, denied = true)
+                        assertEquals(1, phone.request("queue").getJSONArray("items").length())
+                        assertEquals("湖畔来信", phone.request("list", "section" to "results")
+                            .getJSONArray("items").getJSONObject(0).getString("title"))
+                        phone.request("seek", "pid" to pid, "value" to info.getLong("length") - 2000)
+                        phone.request("resume", "pid" to pid)
+                        val next = phone.state("next MP4") {
+                            val p = it.optJSONObject("player")
+                            p?.optString("title") == "双音轨测试" && p.getLong("length") > 2000
+                        }.getJSONObject("player")
+                        phone.request("pause", "pid" to pid, denied = true)
+                        assertEquals(0, phone.request("queue").getJSONArray("items").length())
+                        phone.request("add", "key" to first, "episode" to 1)
+                        phone.request("timer", "pid" to pid, "minutes" to -1, denied = true)
+                        val nextPid = next.getString("pid")
+                        phone.request("timer", "pid" to nextPid, "minutes" to 30)
+                        assertTrue(phone.request("sync").getJSONObject("manage").getLong("timer") in 1L..1800L)
+                        phone.request("timer", "pid" to nextPid, "minutes" to -1)
+                        phone.request("seek", "pid" to next.getString("pid"), "value" to next.getLong("length") - 1500)
+                        phone.state("stop before advancing") { !it.has("player") && it.optInt("queue") == 1 }
+                        assertEquals(1, phone.request("queue").getJSONArray("items").length())
+                    }
+                    val favorites = phone.request("list", "section" to "favorites").getJSONArray("items")
+                    val mark = (0 until favorites.length()).map { favorites.getJSONObject(it) }.first { it.getString("title") == "湖畔来信" }
+                    val removed = JSONArray().put(mark.getString("key"))
+                    phone.request("remove", "keys" to removed, "history" to false)
+                    await("independent history") {
+                        vm.library.value.any { it.key in keys && it.title == "湖畔来信" && it.updated > 0 && !it.favorite }
+                    }
+                    val history = phone.request("list", "section" to "history").getJSONArray("items")
+                    val watched = (0 until history.length()).map { history.getJSONObject(it) }.first { it.getString("title") == "湖畔来信" }
+                    phone.request("favorite", "key" to first, "value" to true)
+                    phone.request("remove", "keys" to JSONArray().put(watched.getString("key")), "history" to true)
+                    await("independent favorite") {
+                        vm.library.value.any { it.key in keys && it.title == "湖畔来信" && it.updated == 0L && it.favorite }
+                    }
+                }
+            }
+        } finally {
+            app.sources.undo()
+            app.sources.state.filterNotNull().first { it.sites == original.sites }
+            kotlinx.coroutines.delay(500)
+            for (id in keys) app.library.get(id)?.let {
+                app.library.setFavorite(it.film(), false)
+                app.library.forget(it)
+            }
+        }
+    }
+}

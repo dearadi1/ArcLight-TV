@@ -49,6 +49,17 @@ internal class TabNavigation {
     val homeCard = FocusRequester()
     var homeReady by mutableStateOf(false)
     val jumps = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    // A menu command can arrive while the first shelf is still awaiting layout.
+    var jumpNumber = 0L
+        private set
+    fun jumpToTop() {
+        jumpNumber++
+        jumps.tryEmit(Unit)
+    }
+
+    fun enterHomeShelf(since: Long, waitingForFirstCard: Boolean) =
+        since == jumpNumber && (waitingForFirstCard || shouldEnterContent(Page.HOME))
+
     var focused by mutableStateOf<Page?>(null)
         private set
 
@@ -89,7 +100,7 @@ internal fun Modifier.tabShortcut(page: Page): Modifier {
             // Some menu keys do not switch a touchscreen out of touch mode.
             if (input.inputMode != InputMode.Keyboard) input.requestInputMode(InputMode.Keyboard)
             nav.tab(page).requestFocus()
-            nav.jumps.tryEmit(Unit)
+            nav.jumpToTop()
         }
         true
     }
@@ -143,6 +154,8 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, intro: LaunchIntro?
     }
     val width = layout.tabWidth
     val room = 39.dp
+    val phone = remember { FocusRequester() }
+    val showPhone = vm.app.online && layout.width >= 615.dp
     val color by animateColorAsState(if (nav.focused == vm.page) Ink else Color(0x47FFFFFF),
         if (motion) tween(105) else snap(), label = "focus material")
     Box(Modifier.fillMaxWidth().safeDrawingPadding().height(layout.header).padding(horizontal = Edge)) {
@@ -150,6 +163,11 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, intro: LaunchIntro?
             Wordmark(Modifier.weight(1f), intro)
             if (items.any { it.state == Download.STATE_DOWNLOADING }) {
                 Symbol(Mark.SAVE, Ink, 17.dp)
+                Spacer(Modifier.width(12.dp))
+            }
+            if (showPhone) {
+                IconAction("手机遥控", Mark.QR, Modifier.focusRequester(phone).focusProperties { left = nav.tab(vm.page) },
+                    primary = vm.remote.address.isNotBlank(), small = true, onClick = vm.remote::open)
                 Spacer(Modifier.width(12.dp))
             }
             Label(wallTime(), 17, Ink, true, spacing = .45f)
@@ -166,7 +184,8 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, intro: LaunchIntro?
                     else -> return@onPreviewKeyEvent false
                 }
                 if (event.type == KeyEventType.KeyDown) {
-                    nav.move(vm.page, step, { nav.tab(it).requestFocus() }, vm::open)
+                    if (showPhone && step == 1 && vm.page == Page.SITES) phone.requestFocus()
+                    else nav.move(vm.page, step, { nav.tab(it).requestFocus() }, vm::open)
                 }
                 true
             }.focusGroup()) {
@@ -232,6 +251,10 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
                 Symbol(Mark.SAVE, Accent, 17.dp)
                 Spacer(Modifier.width(10.dp))
             }
+            if (vm.app.online && layout.contentWidth >= 248.dp) {
+                IconAction("手机遥控", Mark.QR, primary = vm.remote.address.isNotBlank(), small = true, onClick = vm.remote::open)
+                Spacer(Modifier.width(10.dp))
+            }
             Label(wallTime(), 16, Ink, true, spacing = .45f)
         }
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -281,7 +304,7 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
                                     !active -> vm.open(page)
                                     page == Page.SAVED && vm.downloadFolder != null -> vm.leaveFolder()
                                     else -> {
-                                        nav.jumps.tryEmit(Unit)
+                                        nav.jumpToTop()
                                         if (page == Page.HOME) vm.refreshCharts()
                                     }
                                 }

@@ -93,6 +93,7 @@ internal fun HomeExitDialog(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
         RemoteInput(force = focusCancel)
+        BindPhoneKeys(dismiss = cancel)
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(window) {
             // The scrim, panel and backdrop share one entrance, independent of the TV theme.

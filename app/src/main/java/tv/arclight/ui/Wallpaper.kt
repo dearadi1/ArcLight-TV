@@ -180,9 +180,11 @@ internal fun WallpaperSetting(wallpaper: Wallpaper, open: () -> Unit) {
 /** Focus is a reversible preview. Back leaves the preference untouched. */
 @Composable
 internal fun WallpaperPicker(current: Wallpaper, close: () -> Unit, choose: (Wallpaper) -> Unit) {
+    val focusOnOpen = directionalInput()
     Dialog(onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        RemoteInput()
+        RemoteInput(force = focusOnOpen)
+        BindPhoneKeys(dismiss = close)
         CompositionLocalProvider(LocalAutoFocus provides true) {
             val initial = rememberInitialFocus()
             val layout = LocalLayout.current

@@ -40,7 +40,9 @@ enum class Page(val label: String) {
 data class Viewing(
     val choice: Choice, val position: Long = 0, val saved: SavedItem? = null,
     val demo: Boolean = false, val downloadsOnly: Boolean = false,
-)
+) {
+    internal val instance = Any()
+}
 
 data class SearchState(
     val query: String = "", val results: List<Film> = emptyList(), val complete: Int = 0,
@@ -73,7 +75,8 @@ class Theater(application: Application) : AndroidViewModel(application) {
         private set
     private var beforeDetail = Page.HOME
     private var beforePlayer = Page.HOME
-    var viewing by mutableStateOf<Viewing?>(null)
+    private var interruptedDetail: Choice? = null
+    var viewing by mutableStateOf<Viewing?>(null, androidx.compose.runtime.referentialEqualityPolicy())
         private set
     var detail by mutableStateOf<Choice?>(null)
         private set
@@ -91,6 +94,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
     var focusedDownload = ""
     var historyTab: Boolean? = null
     var searchFilter by mutableStateOf("")
+    internal val remote by lazy { tv.arclight.remote.RemoteHub(this, viewModelScope) }
     private val charts = Charts(File(app.noBackupFilesDir, "charts-v1"), app.network::chartJson)
     private val dailyFilms = DailyFilms(File(app.noBackupFilesDir, "charts-v1/daily.json"), app.network::chartJson)
     internal var dailyPool by mutableStateOf<DailyPool?>(null)
@@ -209,6 +213,10 @@ class Theater(application: Application) : AndroidViewModel(application) {
             focusedFolder = ""
             focusedDownload = ""
         }
+        if (page == Page.PLAYER) {
+            if (section == Page.DETAIL) interruptedDetail?.let { detail = it }
+            interruptedDetail = null
+        }
         page = section
         if (section == Page.SAVED) offline.refresh()
         if (section != Page.PLAYER) viewing = null
@@ -282,7 +290,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
         preview = app.network.importFrom(url, plain)
     }
 
-    private fun clearSearch() {
+    internal fun clearSearch() {
         resetSearch()
         artwork.values.forEach { it.value = null }
         artwork.clear()
@@ -399,7 +407,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
         if (resume) startPlayback(selection, preferLocal = true)
     }
 
-    private val lookup = SubjectLookup(
+    internal val lookup = SubjectLookup(
         search = { app.network.search(it) },
         year = { app.years.resolve(it, online) },
         details = { app.network.details(it) }
@@ -456,8 +464,17 @@ class Theater(application: Application) : AndroidViewModel(application) {
         show(Viewing(Choice(film, 0, 0), demo = true))
     }
 
+    internal fun showRemote(intent: Viewing) {
+        screenJob?.cancel()
+        busy = false
+        preview = null
+        if (page == Page.DETAIL || page == Page.PLAYER && beforePlayer == Page.DETAIL && interruptedDetail == null)
+            interruptedDetail = detail
+        show(intent)
+    }
+
     private fun show(intent: Viewing) {
-        beforePlayer = page
+        if (page != Page.PLAYER) beforePlayer = page
         viewing = intent
         page = Page.PLAYER
     }

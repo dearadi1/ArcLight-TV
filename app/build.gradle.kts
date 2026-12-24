@@ -13,8 +13,8 @@ android {
         applicationId = "me.dearadi.yingjian"
         minSdk = 24
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.8.0"
+        versionCode = 22
+        versionName = "0.9.0"
         testApplicationId = "tv.arclight.test"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -64,6 +64,9 @@ dependencies {
         implementation("androidx.media3:media3-$it:$media3")
     }
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.google.zxing:core:3.5.4")
+    implementation("io.ktor:ktor-server-cio-jvm:3.6.3")
+    implementation("io.ktor:ktor-server-websockets-jvm:3.6.3")
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
 

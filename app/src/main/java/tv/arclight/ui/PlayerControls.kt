@@ -136,6 +136,7 @@ private fun NowPlaying(c: Playback) {
 internal fun PlayerControls(
     c: Playback, seeker: SeekPreview, active: Boolean, modifier: Modifier,
     open: (PlayerPane) -> Unit, toggle: () -> Unit, interact: () -> Unit, exit: () -> Unit,
+    remote: (() -> Unit)? = null,
 ) {
     val failed = c.failure.isNotBlank()
     val first = rememberInitialFocus(failed, active, c.choice)
@@ -143,7 +144,7 @@ internal fun PlayerControls(
     val last = episode.track.episodes.lastIndex
     val layout = LocalLayout.current
     val split = layout.splitControls
-    val spacing = if (split) 4.dp else 9.dp
+    val spacing = if (split || layout.contentWidth < 664.dp) 4.dp else 9.dp
     // Up and Down dismiss the bar. Link the ends of the two rows so a remote
     // can still walk from Exit through the transport controls to Settings.
     val (navEnd, transportStart, transportEnd, optionsStart) = remember { FocusRequester.createRefs() }
@@ -206,11 +207,12 @@ internal fun PlayerControls(
                     TransportButton("下载", Mark.SAVE) { open(PlayerPane.DOWNLOAD) }
                 }
                 TransportButton("播放设置", Mark.ADJUST, if (c.canSwitch) Modifier else settingsEdge) { open(PlayerPane.SETTINGS) }
+                if (remote != null) TransportButton("手机遥控", Mark.QR, action = remote)
             }
         }
         if (split) {
             Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { transport() }
-            val overflow = if (layout.contentWidth < 284.dp) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+            val overflow = if (layout.contentWidth < 334.dp) Modifier.horizontalScroll(rememberScrollState()) else Modifier
             Row(Modifier.fillMaxWidth().then(overflow).height(50.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 navigation(Modifier)

@@ -1,0 +1,226 @@
+package tv.arclight.remote
+
+import android.graphics.Bitmap
+import coil3.BitmapImage
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.firstOrNull
+import org.json.JSONObject
+import tv.arclight.SearchState
+import tv.arclight.Theater
+import tv.arclight.Viewing
+import tv.arclight.data.*
+import tv.arclight.download.*
+import java.io.ByteArrayOutputStream
+
+private val url = Regex("(?i)(?:[a-z][a-z0-9+.-]*://|www[.])\\S+")
+internal fun String.display() = url.replace(take(400), "…")
+
+internal data class Pick(val film: Film, val subject: Subject? = null, val mark: Bookmark? = null)
+internal data class Selection(val choice: Choice, val position: Long, val local: Boolean) {
+    suspend fun viewing(vm: Theater): Viewing {
+        val copy = vm.offline.snapshot().playbackCopy(choice)
+        requireRemote(!local || copy != null, "本地文件已变化，请重新选片")
+        requireRemote(copy?.playable != false, WAIT_FOR_DOWNLOAD)
+        return Viewing(choice, position, copy, downloadsOnly = local)
+    }
+}
+
+internal suspend fun RequestItem.resolve(vm: Theater): Selection {
+    val details = if (local) {
+        val mark = Bookmark.from(film).copy(label = label, line = line)
+        val saved = vm.offline.snapshot()
+        val item = saved.playbackCopy(mark) ?: throw RemoteError("本地文件已不可用")
+        saved.localSelection(mark, item).film
+    } else vm.app.network.details(film, force = true)
+    val choice = restore(details) ?: throw RemoteError("线路或集数已变化，请重新选择")
+    return Selection(choice, position, local)
+}
+
+/** IDs belong to one browser and one permission level. Neither provider keys, play URLs,
+ * raw image addresses nor the TV's search state cross the wire. */
+internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAccess.Peer, val scope: CoroutineScope) {
+    private val app = vm.app
+    private val refs = LinkedHashMap<String, Pick>()
+    val prefix = secret().take(10)
+    private var seq = 0
+    private val ids = mutableMapOf<String, String>()
+    private var searchJob: Job? = null
+    private var search = SearchState()
+    var revision = 0
+        private set
+    var preview: Preview? = null
+    var previewId = ""
+    var previewSites: List<Site>? = null
+    var switching: Pair<Choice, List<Choice>>? = null
+    private var opened: Pair<String, Selection>? = null
+    private var openedTime = 0L
+    private val now get() = android.os.SystemClock.elapsedRealtime()
+
+    private fun ref(pick: Pick): String {
+        val key = (if (pick.mark != null) "lib:" else "item:") + pick.film.key
+        val id = ids.getOrPut(key) { prefix + "-" + ++seq }
+        refs[id] = pick
+        if (refs.size > 1500) {
+            val first = refs.keys.first()
+            refs.remove(first)
+            ids.values.remove(first)
+        }
+        return id
+    }
+
+    fun current(film: Film): String {
+        val old = ids["item:" + film.key]
+        if (old != null && refs[old]?.film?.title == film.title) return old
+        return ref(Pick(film.copy(lines = emptyList(), summary = "")))
+    }
+    fun item(id: String) = refs[id] ?: throw RemoteError("片单已更新，请重新选择")
+    private fun mark(pick: Pick) = if (peer.manager) vm.library.value.firstOrNull { it.key == pick.film.key } else null
+    private fun favorite(pick: Pick) = vm.library.value.favoriteFor(pick.film, pick.subject)
+
+    private fun describe(pick: Pick): JSONObject {
+        val f = pick.film
+        val mark = mark(pick)
+        val label = if (mark != null && mark.updated > 0) mark.label else ""
+        val pos = if (mark?.isFinished() == false) mark.position else 0
+        val art = pick.subject?.let(vm::artworkFor) ?: f
+        val canFindPoster = pick.subject != null && vm.settings.active.any { it.api.isHttps && it.quickSearch && it.searchable }
+        return json("key" to ref(pick), "title" to f.title.display(), "year" to f.year.display(),
+            "category" to f.category.display(), "source" to f.siteName.display(),
+            "note" to f.note.display(), "score" to pick.subject?.score.orEmpty(),
+            "image" to (canFindPoster || art.poster.isNotEmpty() || art.backdrop.isNotEmpty()),
+            "favorite" to (peer.manager && favorite(pick) != null),
+            "position" to pos, "episode" to label.display(), "duration" to (mark?.duration ?: 0))
+    }
+
+    suspend fun cover(id: String): ByteArray? {
+        val row = item(id)
+        val film = row.subject?.let { vm.loadArtwork(it) } ?: row.film
+        val address = webUrl(film.backdrop.ifBlank { film.poster }) ?: return null
+        if (!address.isHttps && !vm.settings.allowHttp) return null
+        val request = ImageRequest.Builder(app).data(address.toString()).allowHardware(false).size(480, 270).build()
+        val result = SingletonImageLoader.get(app).execute(request) as? SuccessResult ?: return null
+        val bitmap = (result.image as? BitmapImage)?.bitmap ?: return null
+        return withContext(Dispatchers.Default) {
+            ByteArrayOutputStream().use { out ->
+                if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)) out.toByteArray() else null
+            }
+        }
+    }
+
+    fun search(message: JSONObject) {
+        val next = message.optBoolean("next")
+        val term = if (next) search.query else message.getString("text").trim()
+        requireRemote(term.length in 1..100, "请输入片名")
+        requireRemote(!next || !search.running && !search.exhausted && !search.full, "无更多结果")
+        val sites = vm.settings.searchSites(SearchMode.MANUAL)
+        requireRemote(sites.isNotEmpty(), "请先在投影上配置可搜索的片源")
+        searchJob?.cancel()
+        val initial = if (next) search.results else emptyList()
+        val page = if (next) search.page + 1 else 1
+        search = SearchState(term, initial, expected = sites.size, page = page)
+        revision++
+        searchJob = scope.launch {
+            try {
+                app.network.search(term, page = page).firstOrNull { response ->
+                    // Keep search light even if a provider includes entire series playlists.
+                    val rows = response.films.map { it.copy(lines = emptyList(), summary = "") }
+                    search = search.append(response.copy(films = rows), initial.size)
+                    revision++
+                    search.full
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { search = search.copy(failed = sites.size) }
+            if (search.running) search = search.copy(complete = sites.size, exhausted = true)
+            revision++
+        }
+    }
+
+    fun list(request: JSONObject): JSONObject {
+        val section = request.getString("section")
+        val page = request.optInt("offset").coerceAtLeast(0)
+        val rows = when (section) {
+            "results" -> search.results.map { Pick(it) }
+            "favorites", "history" -> {
+                requireRemote(peer.manager, "需管理权限")
+                vm.library.value.filter { if (section == "history") it.updated > 0 else it.favorite }
+                    .map { Pick(it.film(), it.chartSubject(), it) }
+            }
+            else -> vm.chartRows.find { it.chart.name == section }?.items.orEmpty().map { Pick(it.asFavorite(), it) }
+        }
+        return json("items" to rows.drop(page).take(30).array(::describe), "total" to rows.size,
+            "complete" to search.complete, "expected" to search.expected, "failed" to search.failed,
+            "running" to search.running, "more" to (!search.running && !search.exhausted && !search.full))
+    }
+
+    suspend fun favorite(id: String, value: Boolean) {
+        val pick = item(id)
+        val film = if (value) pick.film else favorite(pick)?.film() ?: return
+        requireRemote(app.library.setFavorite(film, value), "收藏已达上限")
+    }
+
+    suspend fun remove(request: JSONObject) {
+        val ids = request.getJSONArray("keys")
+        requireRemote(ids.length() in 1..500, "请选择要移除的条目")
+        val marks = (0 until ids.length()).map { item(ids.getString(it)).mark ?: throw RemoteError("请刷新片库") }
+        app.library.removeSelected(marks, request.getBoolean("history"))
+    }
+
+    private suspend fun resolve(row: Pick): Selection {
+        val bookmark = mark(row)
+        if (row.mark != null && bookmark != null) {
+            val entries = vm.offline.snapshot()
+            entries.playbackCopy(bookmark)?.let { copy ->
+                requireRemote(copy.playable, WAIT_FOR_DOWNLOAD)
+                val choice = entries.localSelection(bookmark, copy)
+                return Selection(choice, bookmark.positionFor(choice), true)
+            }
+        }
+        val details = if (row.subject != null) {
+            val subject = row.subject
+            val match = vm.lookup.resolve(subject, vm.artworkFor(subject))
+            match.selected ?: throw Choices(subject.title, match.choices)
+        } else app.network.details(row.film)
+        val saved = if (peer.manager) app.library.get(details.key) else null
+        val choice = saved?.restore(details) ?: Choice(details, 0, 0)
+        return Selection(choice, saved?.positionFor(choice) ?: 0L, false)
+    }
+    private class Choices(val title: String, val films: List<Film>) : Exception()
+
+    suspend fun select(caller: Caller, request: JSONObject, selected: suspend (Selection) -> Unit): JSONObject {
+        val id = request.getString("key")
+        val row = item(id)
+        // Only an explicit episode/line selection may use the just-opened detail.
+        // A later one-tap play must read the latest bookmark, even for the same title.
+        val initial = try {
+            opened?.takeIf { request.has("line") && it.first == id && now - openedTime < 120_000 }
+                ?.second ?: resolve(row)
+        } catch (options: Choices) {
+            caller.check()
+            if (options.films.isEmpty()) return json("search" to options.title.display())
+            return json("choices" to options.films.take(30).array { describe(Pick(it)) })
+        }
+        caller.check()
+        val film = initial.choice.film
+        val line = request.optInt("line", initial.choice.line)
+        val track = film.lines.getOrNull(line) ?: throw RemoteError("线路已改变")
+        val episode = request.optInt("episode", if (line == initial.choice.line) initial.choice.index else 0)
+        requireRemote(episode in track.episodes.indices, "集数已改变")
+        val choice = Choice(film, line, episode)
+        val offset = if (choice.episode.label == initial.choice.episode.label && !request.optBoolean("restart"))
+            initial.position else 0L
+        if (request.getString("op") == "detail") {
+            opened = id to initial
+            openedTime = now
+            return json("title" to film.title.display(), "summary" to film.summary.display(), "position" to offset,
+                "meta" to film.description.display(), "actors" to film.actors.display(),
+                "lines" to film.lines.array { it.name.display() }, "line" to line, "episode" to episode,
+                "episodes" to track.episodes.array { it.label.display() })
+        }
+        selected(Selection(choice, offset, initial.local))
+        return json("ok" to true)
+    }
+}

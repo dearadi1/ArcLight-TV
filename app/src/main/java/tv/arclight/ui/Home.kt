@@ -127,6 +127,7 @@ fun Home(vm: Theater, settings: Settings, library: List<Bookmark>, downloads: Li
     val empty = settings.searchSites(SearchMode.MANUAL).isEmpty()
     val nav = LocalTabs.current
     val ready = shelves.isNotEmpty() || !vm.chartLoading
+    val entryJump = remember(nav, front) { nav.jumpNumber }
     var waitingForFirstCard by remember { mutableStateOf(false) }
     DisposableEffect(nav, ready, front) {
         nav.homeReady = front && ready
@@ -203,10 +204,13 @@ fun Home(vm: Theater, settings: Settings, library: List<Bookmark>, downloads: Li
         if (!layout.portrait) outer.requestScrollToItem(activeRow)
     }
     LaunchedEffect(front, layout.portrait) {
-        if (layout.portrait || !front || !waitingForFirstCard && !nav.shouldEnterContent(Page.HOME)) return@LaunchedEffect
+        if (layout.portrait || !front) return@LaunchedEffect
+        val waiting = waitingForFirstCard
         waitingForFirstCard = false
+        if (!nav.enterHomeShelf(entryJump, waiting)) return@LaunchedEffect
         repeat(6) {
             withFrameNanos { }
+            if (!nav.enterHomeShelf(entryJump, waiting)) return@LaunchedEffect
             if (runCatching { shelfFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
         nav.tab(Page.HOME).requestFocus()

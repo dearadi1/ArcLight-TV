@@ -42,6 +42,20 @@ class TabShortcutTest {
         assertTrue(nav.shouldEnterContent(Page.DETAIL))
     }
 
+    @Test fun delayedFirstCardNeverStealsFocusFromAnExplicitMenuCommand() {
+        val nav = TabNavigation()
+        val initial = nav.jumpNumber
+        assertTrue(nav.enterHomeShelf(initial, false))
+        nav.focusChanged(Page.HOME, true)
+        assertTrue(nav.enterHomeShelf(initial, true))
+        assertFalse(nav.enterHomeShelf(initial, false))
+        nav.jumpToTop()
+        assertFalse(nav.enterHomeShelf(initial, true))
+        nav.focusChanged(Page.HOME, false)
+        assertFalse(nav.enterHomeShelf(initial, false))
+        assertTrue(nav.enterHomeShelf(nav.jumpNumber, false))
+    }
+
     @Test fun edgesAndRejectedFocusDoNotSwitchTabs() {
         val nav = TabNavigation()
         nav.move(Page.HOME, -1, { true }) { fail("left edge") }

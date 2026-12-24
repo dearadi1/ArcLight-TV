@@ -35,7 +35,7 @@ internal val playSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 private data class Option(val name: String, val note: String = "", val chosen: Boolean = false,
     val child: PlayerPane? = null, val action: () -> Unit)
 
-private data class Track(val group: Tracks.Group, val index: Int, val name: String) {
+internal data class Track(val group: Tracks.Group, val index: Int, val name: String) {
     val selected get() = group.isTrackSelected(index)
 }
 
@@ -59,7 +59,7 @@ private fun Format.trackName(type: Int, number: Int): String {
         .filter { it.isNotBlank() }.distinct().joinToString("  ·  ").ifEmpty { "轨道 $number" }
 }
 
-private fun Tracks.optionsFor(type: Int) = buildList {
+internal fun Tracks.optionsFor(type: Int) = buildList {
     for (group in groups.filter { it.type == type }) {
         for (i in 0 until group.length) if (group.isTrackSupported(i)) {
             add(Track(group, i, group.getTrackFormat(i).trackName(type, size + 1)))

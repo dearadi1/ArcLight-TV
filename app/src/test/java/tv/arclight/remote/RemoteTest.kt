@@ -1,0 +1,196 @@
+package tv.arclight.remote
+
+import org.junit.Assert.*
+import org.junit.Test
+import tv.arclight.data.Choice
+import tv.arclight.data.Episode
+import tv.arclight.data.Film
+import tv.arclight.data.Line
+import java.net.InetAddress
+
+class RemoteTest {
+    private var now = 50L
+    private val allowed = mutableSetOf<String>()
+    private val access = RemoteAccess({ now }, { it in allowed }) { key, value ->
+        if (value) allowed.add(key) else allowed.remove(key)
+    }
+    private val proof = secret()
+    private fun enter(ticket: String = access.issue(), session: String = "", proof: String = this.proof) =
+        access.enter(ticket, session, proof, "Android")
+
+    @Test fun onlyPrivateIpv4AddressesCanBeAdvertised() {
+        listOf("192.168.1.8", "172.16.0.1", "172.31.254.5", "10.0.0.7").forEach {
+            assertTrue(it, lanAddress(InetAddress.getByName(it)))
+        }
+        listOf("127.0.0.1", "0.0.0.0", "::1", "fc00::1", "169.254.1.2", "172.32.0.1", "203.0.113.5").forEach {
+            assertFalse(it, lanAddress(InetAddress.getByName(it)))
+        }
+    }
+
+    @Test fun ticketIsSingleUseExpiresAtTwoMinutesAndCanBeHiddenOrReplaced() {
+        val first = access.issue()
+        val replaced = access.issue()
+        assertNotEquals(first, replaced)
+        assertNull(enter(first))
+        now += 119_999
+        val guest = requireNotNull(enter(replaced))
+        assertFalse(guest.manager)
+        assertNull(enter(replaced))
+        val expiring = access.issue()
+        now += 120_000
+        assertNull(enter(expiring))
+        val hidden = access.issue()
+        access.hide()
+        assertNull(enter(hidden))
+        assertNull(enter("", ""))
+        assertNull(enter("wrong", guest.token))
+        access.clear()
+        assertNull(enter("", guest.token))
+    }
+
+    @Test fun permissionChangesInvalidateAlreadyStartedWorkAndVisitorCannotEscalate() {
+        val peer = requireNotNull(enter())
+        val visitor = Caller(peer)
+        visitor.check()
+        assertThrows(RemoteError::class.java) { visitor.check(true) }
+        access.grant(peer, true)
+        assertThrows(RemoteError::class.java) { visitor.check() }
+        val owner = Caller(peer)
+        owner.check(true)
+        access.grant(peer, false)
+        assertThrows(RemoteError::class.java) { owner.check(true) }
+        access.grant(peer, true)
+        assertThrows(RemoteError::class.java) { owner.check(true) }
+        val current = Caller(peer)
+        access.disconnect(peer)
+        assertThrows(RemoteError::class.java) { current.check() }
+        assertNull(enter("", peer.token))
+        assertNull(access.current(peer.token))
+        for (op in listOf("favorite", "remove", "first", "dequeue", "playItem", "timer", "wall", "key",
+            "type", "preview", "apply", "undo", "automatic", "reduced", "track", "skip", "mark", "exit")) {
+            assertFalse(op, op in visitorActions)
+        }
+    }
+
+    @Test fun trustRequiresTvConsentPlusFreshScanAndOnlyTheDigestIsRemembered() {
+        val guest = requireNotNull(enter())
+        access.grant(guest, true)
+        assertTrue(allowed.isEmpty())
+        access.clear()
+        val again = requireNotNull(enter())
+        assertFalse(again.manager)
+        access.grant(again, true, true)
+        assertEquals(setOf(digest(proof)), allowed)
+        assertFalse(proof in allowed)
+        access.disconnect(again, forget = false)
+        assertNull(enter("", again.token))
+        assertNull(enter(""))
+        assertFalse(requireNotNull(enter(proof = secret())).manager)
+        val trusted = requireNotNull(enter())
+        assertTrue(trusted.manager)
+        access.disconnect(trusted)
+        assertFalse(requireNotNull(enter()).manager)
+        val anonymous = requireNotNull(enter(proof = "short"))
+        access.grant(anonymous, true, true)
+        assertTrue(allowed.isEmpty())
+    }
+
+    @Test fun aLateCloseCannotDisconnectANewSocketAndRejoinWindowIsLimited() {
+        val peer = requireNotNull(enter())
+        val old = peer.connection
+        val call = Caller(peer)
+        assertSame(peer, enter("", peer.token))
+        assertThrows(RemoteError::class.java) { call.check() }
+        access.leave(peer, old)
+        assertTrue(peer.online)
+        access.leave(peer, peer.connection)
+        assertNull(access.current(peer.token))
+        now += 599_999
+        assertSame(peer, enter("", peer.token))
+        access.leave(peer, peer.connection)
+        now += 600_000
+        assertNull(enter("", peer.token))
+    }
+
+    @Test fun limitIsPerSessionAndHasABoundedBurst() {
+        val first = requireNotNull(enter())
+        repeat(7) { assertNotNull(enter()) }
+        assertNull(enter())
+        repeat(30) { assertTrue(first.allow(now)) }
+        assertFalse(first.allow(now + 79))
+        assertTrue(first.allow(now + 80))
+        assertTrue(access.peers.last().allow(now))
+        access.disconnect(first)
+        assertNotNull(enter())
+    }
+
+    private fun choice(id: String, episode: Int = 0): Choice {
+        val film = Film("a", "测试", id, "样片", "2026", "电视剧",
+            lines = listOf(Line("线路", listOf(Episode("第一集","old-1"), Episode("第二集","old-2")))))
+        return Choice(film, 0, episode)
+    }
+    private val plan = ViewingPlan { now }
+    private fun add(id: String, episode: Int = 0) = plan.add(choice(id, episode), false, 1200, "访客")
+
+    @Test fun queueIsOrderedAllowsDistinctEpisodesAndNeverKeepsSignedPlaybackLinks() {
+        add("1")
+        add("1", 1)
+        assertThrows(RemoteError::class.java) { add("1", 1) }
+        add("2")
+        val last = plan.items.last()
+        assertTrue(last.film.lines.isEmpty())
+        assertEquals(1200L, last.position)
+        assertTrue(plan.overrideCredits)
+        plan.first(last.id)
+        assertEquals(listOf("2", "1", "1"), plan.items.map { it.film.vodId })
+        plan.remove(last.id)
+        assertThrows(RemoteError::class.java) { plan.get(last.id) }
+        repeat(48) { add("item-" + it) }
+        assertThrows(RemoteError::class.java) { add("full") }
+        plan.clear()
+        assertFalse(plan.overrideCredits)
+    }
+
+    @Test fun autoAdvanceMatchesTheRequestedSourceAndLabelAfterRefreshOrFailsClosed() {
+        add("1", 1)
+        val item = plan.items.single()
+        val original = choice("1").film
+        val newEpisode = Episode("第二集","fresh")
+        val line = Line("线路", listOf(newEpisode))
+        assertEquals("fresh", item.restore(original.copy(lines = listOf(line)))?.episode?.url)
+        assertNull(item.restore(original.copy(vodId = "other")))
+        assertNull(item.restore(original.copy(lines = listOf(line,line))))
+        assertNull(item.restore(original.copy(lines = listOf(line.copy(name = "另一条线路")))))
+        assertNull(item.restore(original.copy(lines = listOf(line.copy(episodes = listOf(newEpisode,newEpisode))))))
+    }
+
+    @Test fun sleepIsMonotonicOneShotAndTakesPriorityOverTheQueue() {
+        assertThrows(RemoteError::class.java) { plan.timer(1) }
+        for (minutes in listOf(30,60,90)) {
+            plan.timer(minutes)
+            assertEquals(minutes * 60_000L, plan.remaining)
+            now += plan.remaining - 1
+            assertFalse(plan.consumeSleep(true))
+            now++
+            assertTrue(plan.consumeSleep(false))
+            assertFalse(plan.consumeSleep(false))
+        }
+        plan.timer(-1)
+        assertTrue(plan.overrideCredits)
+        add("1")
+        assertFalse(plan.consumeSleep(false))
+        assertTrue(plan.consumeSleep(true))
+        assertFalse(plan.consumeSleep(true))
+        assertEquals(1, plan.items.size)
+        plan.timer(60)
+        plan.clear()
+        assertEquals(0L, plan.remaining)
+        assertFalse(plan.overrideCredits)
+    }
+
+    @Test fun displayStringsDoNotExposeRawLinks() {
+        assertEquals("样片 …", "样片 https://demo.invalid/path?key=example".display())
+        assertEquals("…", "www.example.invalid/a".display())
+        assertEquals(400, "字".repeat(550).display().length)
+    }
+}
