@@ -1,0 +1,4 @@
+<network-security-config>
+    <!-- 新版系统沿用原有网络策略，完全使用系统证书库。 -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

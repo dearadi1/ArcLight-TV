@@ -9,6 +9,8 @@ class ReleasesTest {
     private fun release(tag: String) = requireNotNull(Release.parse(tag))
     private class Packages : UpdateSource {
         var stored: Release? = null
+        var readNotes: suspend (Release) -> String? = { null }
+        override suspend fun notes(release: Release) = readNotes(release)
         var downloads = 0
         var download: suspend () -> Unit = {}
         override suspend fun restore(current: Release) = stored?.takeIf { it > current }
@@ -164,6 +166,39 @@ class ReleasesTest {
         assertNull(check.forInstall(requireNotNull(check.ready)))
         assertNull(check.ready)
         assertNotNull(check.problem)
+    }
+
+    @Test fun lateNotesCannotReplaceTheCurrentVersion() = runBlocking {
+        val waiting = CompletableDeferred<String>()
+        val packages = Packages().apply { readNotes = { waiting.await() } }
+        var tag = "v1.0.1"
+        val check = ReleaseCheck("1.0.0", { 0L }, packages) { release(tag) }
+        check.check()
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { check.loadNotes(release(tag)) }
+        tag = "v1.0.2"
+        check.check(force = true)
+        packages.readNotes = { "更新了选集" }
+        check.loadNotes(release(tag))
+        waiting.complete("上个版本")
+        first.join()
+        assertEquals("更新了选集", check.notes)
+    }
+
+    @Test fun unavailableNotesDoNotPreventInstallAndCanBeRetried() = runBlocking {
+        val packages = Packages().apply { readNotes = { throw IOException() } }
+        val found = release("v1.0.1")
+        val check = ReleaseCheck("1.0.0", { 0L }, packages) { found }
+        check.check()
+        check.loadNotes(found)
+        check.prepare()
+        assertEquals("", check.notes)
+        assertEquals(found, check.ready)
+        assertNull(check.problem)
+        packages.readNotes = { "已恢复" }
+        check.check(force = true)
+        check.loadNotes(found)
+        assertEquals("已恢复", check.notes)
+        assertEquals(1, packages.downloads)
     }
 
     @Test fun offlineRestartOffersOnlyNewerVerifiedPackages() = runBlocking {

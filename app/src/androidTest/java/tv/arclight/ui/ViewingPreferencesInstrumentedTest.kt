@@ -10,6 +10,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.tv.material3.MaterialTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -72,6 +73,8 @@ class ViewingPreferencesInstrumentedTest {
     }
 
     private class TestUpdates : UpdateSource {
+        var readNotes: suspend () -> String? = { null }
+        override suspend fun notes(release: Release) = readNotes()
         var downloads = 0
         var hold = false
         var cancelled = false
@@ -109,11 +112,66 @@ class ViewingPreferencesInstrumentedTest {
             assertEquals(0, packages.downloads)
             scenario.onActivity { vm.leavePlayer() }
             await("新版") { node("v10.1.0") != null && node("安装") != null }
+            await("说明不可用时仍能安装") { node("此版本暂无可用的更新说明。") != null }
+            assertNull(node("扫码查看 GitHub 正式版"))
+            assertNull(node("发版页"))
             tap("稍后")
             await("关闭提醒") { node("发现新版弧光") == null && check.pending == null }
             assertEquals(check.update, check.ready)
             assertEquals(1, packages.downloads)
             assertEquals(1, calls)
+        }
+    }
+
+    @Test fun delayedNotesDoNotBlockInstallOrMoveFocus() {
+        val response = CompletableDeferred<String>()
+        val packages = TestUpdates().apply { readNotes = { response.await() } }
+        val check = ReleaseCheck("0.9.0", SystemClock::elapsedRealtime, packages) { Release.parse("v10.1.0") }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.render { ReleaseReminder(it, false, check, idleMillis = 250) }
+            await("已就绪的安装包") { node("安装")?.isFocused == true && node("正在读取更新说明…") != null }
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            await("稍后") { node("稍后")?.isFocused == true }
+            response.complete("离线影片支持续播")
+            await("更新说明") { node("离线影片支持续播") != null }
+            assertEquals(true, node("稍后")?.isFocused)
+            assertEquals(1, packages.downloads)
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("关闭") { check.pending == null }
+        }
+    }
+
+    @Test fun releaseNotesScrollWithoutLosingTheInstallAndLaterButtons() {
+        val paragraphs = (1..28).joinToString("\n") { "• 第${it}条更新，调整播放与下载体验。" }
+        val packages = TestUpdates().apply { readNotes = { "第一条说明\n$paragraphs\n最后一条说明" } }
+        val check = ReleaseCheck("0.9.0", SystemClock::elapsedRealtime, packages) { Release.parse("v10.1.0") }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.render { ReleaseReminder(it, false, check, idleMillis = 250) }
+            await("安装与更新说明") {
+                node("安装")?.isFocused == true && node("本次更新") != null && node("第一条说明")?.isVisibleToUser == true
+            }
+            assertNull(node("扫码查看 GitHub 正式版"))
+            assertNull(node("发版页"))
+            assertTrue(node("最后一条说明")?.isVisibleToUser != true)
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            await("稍后") { node("稍后")?.isFocused == true }
+            repeat(32) {
+                if (node("最后一条说明")?.isVisibleToUser != true) key(KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+            await("末尾") { node("最后一条说明")?.isVisibleToUser == true }
+            assertEquals(true, node("稍后")?.isFocused)
+            assertEquals(true, node("安装")?.isVisibleToUser)
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            await("返回安装") { node("安装")?.isFocused == true }
+            repeat(32) {
+                if (node("第一条说明")?.isVisibleToUser != true) key(KeyEvent.KEYCODE_DPAD_UP)
+            }
+            await("回到开头") { node("第一条说明")?.isVisibleToUser == true }
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("延后更新") { check.pending == null && node("安装") == null }
+            assertEquals(check.update, check.ready)
+            assertEquals(1, packages.downloads)
         }
     }
 

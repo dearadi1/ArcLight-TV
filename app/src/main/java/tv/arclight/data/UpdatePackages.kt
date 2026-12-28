@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 internal interface UpdateSource {
+    suspend fun notes(release: Release): String?
     suspend fun restore(current: Release): Release?
     suspend fun prepare(release: Release, manual: Boolean = false, progress: (Int) -> Unit)
     suspend fun forInstall(release: Release): File?
@@ -57,11 +58,30 @@ internal class UpdatePackages(
         prune(ready, "apk") { it.release <= installed }
         prune(directory, "part") { it.release <= installed }
         prune(directory, "rejected") { it.release <= installed }
+        pruneNotes { it <= installed }
     }
 
     private fun prune(folder: File, extension: String, remove: (ReleaseAsset) -> Boolean) {
         folder.listFiles()?.forEach { file ->
             if (file.asset(extension)?.let(remove) == true) file.delete()
+        }
+    }
+
+    private fun pruneNotes(remove: (Release) -> Boolean) {
+        directory.listFiles()?.forEach { file ->
+            if (file.isFile && file.extension == "notes" &&
+                Release.parse(file.nameWithoutExtension)?.let(remove) == true) file.delete()
+        }
+    }
+
+    // 与 APK 并行读取，说明保存在只读分享目录之外。点“稍后”后即使断网也能继续阅读。
+    override suspend fun notes(release: Release): String? = withContext(Dispatchers.IO) {
+        val file = File(directory, "${release.tag}.notes")
+        val saved = optional { file.inputStream().use { it.readBounded(64 * 1024) } }
+        if (!saved.isNullOrBlank()) return@withContext saved
+        transfer.notes(release)?.also { text ->
+            optional { file.replaceAtomically(text) }
+            pruneNotes { it < release }
         }
     }
 

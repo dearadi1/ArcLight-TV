@@ -64,6 +64,54 @@ class UpdatePackagesTest {
         }
     }
 
+    @Test fun notesOnlyContainTheSelectedReleaseBody() {
+        val page = """
+            <h1>导航</h1><div data-test-selector="body-content" class="markdown-body">
+            <p>下载 <strong><a href="/test">ArcLight-TV-v1.2.3.apk</a></strong>，安装指南</p>
+            <h2>本次更新</h2>
+            <ul><li>支持 <strong>字幕</strong> &amp; 音轨</li><li>修复 &lt; 按键 &#x1F3AC;</li></ul>
+            <div class="note"><p>更多 <a href="https://example.org/">说明</a></p></div>
+            <p>重启后生效<br>保留历史</p><p>APK SHA-256</p><p>$digest</p></div>
+            <footer>其他版本</footer>
+        """.trimIndent()
+        assertEquals("本次更新\n• 支持 字幕 & 音轨\n• 修复 < 按键 🎬\n更多 说明\n重启后生效\n保留历史",
+            release.notesFromPage(page))
+        assertNull(release.notesFromPage("<div>导航</div>"))
+        assertNull(release.notesFromPage("""<div data-test-selector="body-content">没有结束"""))
+        assertNull(release.notesFromPage("""<div data-test-selector="body-content"><img src="unused"></div>"""))
+    }
+
+    @Test fun notesAreBoundedAndDoNotFollowRedirects() = runBlocking {
+        redirect("https://example.org/release")
+        assertNull(transfer.notes(release))
+        assertEquals(1, server.requestCount)
+        val page = """<div data-test-selector="body-content">${"正文".repeat(8_000)}</div>"""
+        respond(page)
+        val notes = requireNotNull(transfer.notes(release))
+        assertEquals(12_001, notes.length)
+        assertTrue(notes.endsWith("…"))
+        val rows = """<div data-test-selector="body-content">${"<li>短行</li>".repeat(900)}</div>"""
+        val bounded = requireNotNull(release.notesFromPage(rows))
+        assertEquals(160, bounded.lines().count { it == "• 短行" })
+        assertTrue(bounded.endsWith("…"))
+    }
+
+    @Test fun notesSurviveAnOfflineRestartAndAreCleanedAfterInstall() = runBlocking {
+        respond("""<div data-test-selector="body-content"><p>支持离线字幕</p></div>""")
+        assertEquals("支持离线字幕", packages.notes(release))
+        assertEquals("/dearadi1/ArcLight-TV/releases/tag/v1.2.3", server.takeRequest().url.encodedPath)
+        packages.cleanup(current)
+        val restarted = UpdatePackages(folder.root, transfer, systemApi = 24) { _, _ -> }
+        assertEquals("支持离线字幕", restarted.notes(release))
+        assertEquals(1, server.requestCount)
+        val unrelated = File(folder.root, "other.notes").apply { writeText("保留") }
+        val future = File(folder.root, "v1.3.0.notes").apply { writeText("下次更新") }
+        packages.cleanup(release)
+        assertFalse(File(folder.root, "v1.2.3.notes").exists())
+        assertTrue(unrelated.exists())
+        assertTrue(future.exists())
+    }
+
     @Test fun onlyMatchingAssetCanSupplyDigest() {
         assertEquals(asset, ReleaseAsset.parse(release, html))
         assertNull(ReleaseAsset.parse(release, html.replace("1.2.3", "1.2.4")))

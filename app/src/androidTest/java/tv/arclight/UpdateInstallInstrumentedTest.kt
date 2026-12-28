@@ -34,7 +34,7 @@ class UpdateInstallInstrumentedTest {
         } finally {
             sample.delete()
         }
-        for (path in listOf("updates/pending.part", "incoming.json", "updates/ready/../other.apk")) {
+        for (path in listOf("updates/pending.part", "updates/v1.0.0.notes", "incoming.json", "updates/ready/../other.apk")) {
             assertThrows(IllegalArgumentException::class.java) {
                 context.installUpdateIntent(File(context.filesDir, path))
             }

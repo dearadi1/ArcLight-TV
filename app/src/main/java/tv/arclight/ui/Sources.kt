@@ -313,8 +313,10 @@ fun Sources(vm: Theater, settings: Settings) {
         "link" -> ImportLink(vm, close)
         "plain" -> Confirm("允许 HTTP 明文访问？", "未加密的请求、片名、视频和请求头可能被查看或修改。只对可信网络和配置启用。", "允许访问", close) { vm.allowPlain(true) }
         "clear" -> Confirm("清除片源？", "将移除本机所有片源和上次导入的备份。收藏、观看记录和下载会保留。需要备份时，请先导出片源。", "清除片源", close) { vm.forgetSites() }
-        "update" -> vm.releases.update?.let { release ->
-            UpdateSheet(vm.releases, release) {
+        "update" -> {
+            val release = vm.releases.ready
+            if (release == null) LaunchedEffect(Unit) { mode = "about" }
+            else UpdateSheet(vm.releases, release) {
                 vm.releases.dismiss(release)
                 mode = "about"
             }
