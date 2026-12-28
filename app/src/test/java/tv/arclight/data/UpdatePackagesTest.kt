@@ -37,7 +37,7 @@ class UpdatePackagesTest {
     }
     private var inspections = 0
     private val packages by lazy {
-        UpdatePackages(folder.root, transfer) { file, version ->
+        UpdatePackages(folder.root, transfer, systemApi = 24) { file, version ->
             assertEquals(body, file.readText())
             assertEquals(release, version)
             inspections++
@@ -112,13 +112,13 @@ class UpdatePackagesTest {
         assertFalse(partial.exists())
         respond(html)
         respond(body)
-        val wrongKey = UpdatePackages(folder.root, transfer) { _, _ -> throw UpdateProblem("签名不符") }
+        val wrongKey = UpdatePackages(folder.root, transfer, systemApi = 24) { _, _ -> throw UpdateProblem("签名不符") }
         expectFailure { wrongKey.prepare(release) {} }
         assertFalse(partial.exists())
     }
 
     @Test fun unchangedIncompatibleBuildIsNotFetchedAgainUntilManualRetry() = runBlocking {
-        val incompatible = UpdatePackages(folder.root, transfer) { _, _ ->
+        val incompatible = UpdatePackages(folder.root, transfer, systemApi = 24) { _, _ ->
             throw UpdateProblem("签名不符", incompatible = true)
         }
         respond(html)
@@ -133,6 +133,23 @@ class UpdatePackagesTest {
         packages.prepare(release, manual = true) {}
         assertTrue(ready.isFile)
         assertFalse(File(folder.root, "${asset.name}.rejected").exists())
+    }
+
+    @Test fun unsupportedApkCanBeDownloadedAgainAfterSystemUpgrade() = runBlocking {
+        fun onSystem(api: Int) = UpdatePackages(folder.root, transfer, api) { _, _ ->
+            verifyUpdateSdk(minimum = 26, current = api)
+        }
+        respond(html)
+        respond(body)
+        expectFailure { onSystem(24).prepare(release) {} }
+        respond(html)
+        expectFailure { onSystem(24).prepare(release) {} }
+        assertEquals(3, server.requestCount)
+        respond(html)
+        respond(body)
+        onSystem(26).prepare(release) {}
+        assertTrue(ready.isFile)
+        assertEquals(5, server.requestCount)
     }
 
     @Test fun interruptedTransferResumesUsingOnlyTheMissingBytes() = runBlocking {

@@ -36,18 +36,20 @@ private fun PackageInfo.signers() = if (Build.VERSION.SDK_INT >= 28)
 @Suppress("DEPRECATION")
 private val PackageInfo.code get() = if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
 
+internal fun verifyUpdateSdk(minimum: Int, current: Int) {
+    if (minimum > current) throw UpdateProblem("新版需要更高的 Android 系统版本", incompatible = true)
+}
+
 @Suppress("DEPRECATION")
 internal fun Context.verifyUpdate(file: File, release: Release) {
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
     val installed = packageManager.getPackageInfo(packageName, flags)
     val candidate = packageManager.getPackageArchiveInfo(file.absolutePath, flags)
-        ?: throw UpdateProblem("无法读取安装包，请重新下载")
+        ?: throw UpdateProblem("当前系统无法读取该安装包，可稍后手动重试", incompatible = true)
     if (candidate.packageName != packageName || candidate.versionName != release.version || candidate.code <= installed.code) {
         throw UpdateProblem("安装包与当前应用或版本不匹配", incompatible = true)
     }
-    if ((candidate.applicationInfo?.minSdkVersion ?: 0) > Build.VERSION.SDK_INT) {
-        throw UpdateProblem("新版需要更高的 Android 系统版本")
-    }
+    verifyUpdateSdk(candidate.applicationInfo?.minSdkVersion ?: 0, Build.VERSION.SDK_INT)
     val signers = installed.signers()
     if (signers.isEmpty() || signers != candidate.signers()) {
         throw UpdateProblem("安装包签名与当前应用不一致，无法覆盖安装", incompatible = true)

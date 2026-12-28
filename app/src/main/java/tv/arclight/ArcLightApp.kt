@@ -1,6 +1,7 @@
 package tv.arclight
 
 import android.app.Application
+import android.os.Build
 import androidx.room.Room
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -40,7 +41,9 @@ class ArcLightApp : Application(), SingletonImageLoader.Factory {
     internal val online get() = checkSelfPermission(android.Manifest.permission.INTERNET) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
     val offline by lazy { OfflineStore(this) }
-    internal val updates by lazy { UpdatePackages(File(filesDir, "updates"), network.updateTransfer, ::verifyUpdate) }
+    internal val updates by lazy {
+        UpdatePackages(File(filesDir, "updates"), network.updateTransfer, Build.VERSION.SDK_INT, ::verifyUpdate)
+    }
 
     internal suspend fun cleanupUpdates() {
         if (!File(filesDir, "updates").isDirectory) return

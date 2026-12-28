@@ -43,6 +43,7 @@ private suspend fun File.matches(asset: ReleaseAsset): Boolean {
 internal class UpdatePackages(
     private val directory: File,
     private val transfer: UpdateTransfer,
+    private val systemApi: Int,
     private val verify: (File, Release) -> Unit,
 ) : UpdateSource {
     private val ready = File(directory, "ready")
@@ -103,9 +104,15 @@ internal class UpdatePackages(
         prune(directory, "part") { it != asset }
         prune(directory, "rejected") { it != asset }
         val rejection = File(directory, "${asset.name}.rejected")
-        // 调试签名和正式签名不能互相覆盖。换包或手动重试时重新核验。
-        if (!manual && rejection.length() in 1..512) throw UpdateProblem(rejection.readText(), incompatible = true)
+        if (!manual) previousRejection(rejection)?.let { throw UpdateProblem(it, incompatible = true) }
         return rejection
+    }
+
+    // 旧系统可能读不出新版 APK。仅在相同系统、相同摘要下停止自动重下，系统升级后恢复尝试。
+    private fun previousRejection(file: File): String? {
+        if (file.length() !in 1..512) return null
+        val lines = file.readLines()
+        return lines.getOrNull(1)?.takeIf { lines.first() == systemApi.toString() && it.isNotBlank() }
     }
 
     private suspend fun publish(partial: File, asset: ReleaseAsset, rejection: File) {
@@ -113,7 +120,7 @@ internal class UpdatePackages(
             checkPackage(partial, asset)
         } catch (problem: UpdateProblem) {
             partial.delete()
-            if (problem.incompatible) optional { rejection.writeText(problem.message.orEmpty()) }
+            if (problem.incompatible) optional { rejection.writeText("$systemApi\n${problem.message.orEmpty()}") }
             throw problem
         }
         coroutineContext.ensureActive()

@@ -50,7 +50,8 @@ class UpdateInstallInstrumentedTest {
         val invalid = File.createTempFile("update-invalid-", ".apk", context.cacheDir)
         try {
             invalid.writeText("invalid")
-            assertThrows(UpdateProblem::class.java) { context.verifyUpdate(invalid, current) }
+            val unreadable = assertThrows(UpdateProblem::class.java) { context.verifyUpdate(invalid, current) }
+            assertTrue(unreadable.incompatible)
         } finally {
             invalid.delete()
         }
