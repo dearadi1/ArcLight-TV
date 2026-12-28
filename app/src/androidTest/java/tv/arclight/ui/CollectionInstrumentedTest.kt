@@ -40,6 +40,8 @@ class CollectionInstrumentedTest {
 
     private fun control(label: String): AccessibilityNodeInfo? {
         fun find(node: AccessibilityNodeInfo, parent: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
+            // 收藏和历史复用卡片，切换后平台仍可能缓存上一页的控件树。
+            if (!node.refresh()) return null
             val button = if (node.isClickable) node else parent
             if (node.text?.toString() == label || node.contentDescription?.toString() == label) return button ?: node
             for (i in 0 until node.childCount) node.getChild(i)?.let { find(it, button) }?.let { return it }

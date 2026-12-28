@@ -10,6 +10,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.tv.material3.MaterialTheme
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -70,9 +71,27 @@ class ViewingPreferencesInstrumentedTest {
         return theater
     }
 
+    private class TestUpdates : UpdateSource {
+        var downloads = 0
+        var hold = false
+        var cancelled = false
+        override suspend fun restore(current: Release): Release? = null
+        override suspend fun forInstall(release: Release) = null
+        override suspend fun prepare(release: Release, manual: Boolean, progress: (Int) -> Unit) {
+            downloads++
+            progress(42)
+            if (hold) try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+    }
+
     @Test fun promptWaitsForPlaybackAndCanBeDismissedUntilNextVersion() {
         var calls = 0
-        val check = ReleaseCheck("0.9.0", SystemClock::elapsedRealtime) {
+        val packages = TestUpdates()
+        val check = ReleaseCheck("0.9.0", SystemClock::elapsedRealtime, packages) {
             calls++
             Release.parse("v10.1.0")
         }
@@ -80,19 +99,43 @@ class ViewingPreferencesInstrumentedTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val vm = scenario.render {
                 Label(it.page.label)
-                ReleaseReminder(it, blocked.value, check)
+                ReleaseReminder(it, blocked.value, check, idleMillis = 250)
             }
             await("发现更新") { check.pending != null }
             assertNull(node("发现新版弧光"))
             scenario.onActivity { vm.sample(); blocked.value = false }
             await("播放页") { node("播放") != null }
             assertNull(node("发现新版弧光"))
+            assertEquals(0, packages.downloads)
             scenario.onActivity { vm.leavePlayer() }
-            await("新版") { node("v10.1.0") != null && node("查看新版") != null }
+            await("新版") { node("v10.1.0") != null && node("安装") != null }
             tap("稍后")
             await("关闭提醒") { node("发现新版弧光") == null && check.pending == null }
-            assertNotNull(check.update)
+            assertEquals(check.update, check.ready)
+            assertEquals(1, packages.downloads)
             assertEquals(1, calls)
+        }
+    }
+
+    @Test fun idleDownloadYieldsToPlaybackAndResumesWithoutInterruptingIt() {
+        val packages = TestUpdates().apply { hold = true }
+        val check = ReleaseCheck("0.9.0", SystemClock::elapsedRealtime, packages) { Release.parse("v10.1.0") }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val vm = scenario.render {
+                Label(it.page.label)
+                ReleaseReminder(it, false, check, idleMillis = 250)
+            }
+            await("正在下载") { check.progress == 42 }
+            assertNull(node("发现新版弧光"))
+            scenario.onActivity { vm.sample() }
+            await("播放暂停下载") { packages.cancelled && check.progress < 0 && node("播放") != null }
+            assertNull(check.ready)
+            assertNull(check.problem)
+            scenario.onActivity { packages.hold = false; vm.leavePlayer() }
+            await("空闲后继续") { node("安装") != null && node("稍后") != null }
+            assertEquals(2, packages.downloads)
+            key(KeyEvent.KEYCODE_BACK)
+            await("关闭更新") { check.pending == null }
         }
     }
 

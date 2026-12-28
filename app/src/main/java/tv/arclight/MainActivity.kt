@@ -88,6 +88,11 @@ class MainActivity : ComponentActivity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent) =
         launch.intercept(event) || super.onKeyUp(keyCode, event)
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        theater.lastInteraction.value = android.os.SystemClock.elapsedRealtime()
+    }
+
     override fun onPause() {
         launch.active = false
         super.onPause()
@@ -288,7 +293,9 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
             }
             if (intro != null) LaunchArtwork(intro, settings != null, Modifier.matchParentSize())
             ReleaseReminder(vm, blocked = intro != null || vm.busy || confirmExit || closing || cards.showing ||
-                vm.remote.panel || vm.showingQueue || vm.queueVersions.isNotEmpty() || vm.preview != null || vm.siteExport != null)
+                vm.remote.panel || vm.showingQueue || vm.queueVersions.isNotEmpty() || vm.preview != null || vm.siteExport != null ||
+                vm.queueText.isNotEmpty() || (vm.page == Page.SEARCH && vm.search.running) ||
+                downloads.any { it.canPause || it.busy })
             RemotePanel(vm.remote)
             if (vm.showingQueue) QueueSheet(vm) { vm.showingQueue = false }
             if (vm.queueVersions.isNotEmpty()) QueueVersionSheet(vm)

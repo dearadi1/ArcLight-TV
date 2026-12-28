@@ -1,5 +1,6 @@
 package tv.arclight.data
 
+import android.os.StatFs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -71,6 +72,10 @@ class Network(private val settings: () -> Settings) {
         .followSslRedirects(false)
         .build()
     private val requests = Semaphore(6)
+    internal val updateTransfer by lazy {
+        // 自动下载只用设备当前可用的空间，不为给更新腾位置而请求系统逐出其他应用的缓存。
+        UpdateTransfer(base) { StatFs(it.path).availableBytes }
+    }
 
     fun client(site: Site? = null, permit: () -> Boolean = { settings().allowHttp }): OkHttpClient {
         val seconds = (site?.timeout ?: 15).toLong()

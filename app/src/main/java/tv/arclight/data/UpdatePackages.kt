@@ -1,0 +1,122 @@
+package tv.arclight.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import kotlin.coroutines.coroutineContext
+
+internal interface UpdateSource {
+    suspend fun restore(current: Release): Release?
+    suspend fun prepare(release: Release, manual: Boolean = false, progress: (Int) -> Unit)
+    suspend fun forInstall(release: Release): File?
+}
+
+private val storedName = Regex("""(.+)-([a-f0-9]{64})""")
+
+private fun File.asset(extension: String): ReleaseAsset? {
+    if (!isFile || this.extension != extension) return null
+    val match = storedName.matchEntire(nameWithoutExtension) ?: return null
+    val release = Release.parse(match.groupValues[1]) ?: return null
+    return ReleaseAsset(release, match.groupValues[2])
+}
+
+private suspend fun File.matches(asset: ReleaseAsset): Boolean {
+    if (length() !in 1..MAX_APK_BYTES) return false
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(64 * 1024)
+    inputStream().use { input ->
+        while (true) {
+            coroutineContext.ensureActive()
+            val count = input.read(buffer)
+            if (count == -1) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().toHexString() == asset.digest
+}
+
+internal class UpdatePackages(
+    private val directory: File,
+    private val transfer: UpdateTransfer,
+    private val verify: (File, Release) -> Unit,
+) : UpdateSource {
+    private val ready = File(directory, "ready")
+    private val lock = Mutex()
+
+    private suspend fun <T> exclusive(block: suspend () -> T): T =
+        withContext(Dispatchers.IO) { lock.withLock { block() } }
+
+    // 只管理本功能命名的文件。升级广播和冷启动可能同时到达，均以已安装版本为准。
+    suspend fun cleanup(installed: Release) = exclusive {
+        prune(ready, "apk") { it.release <= installed }
+        prune(directory, "part") { it.release <= installed }
+        prune(directory, "rejected") { it.release <= installed }
+    }
+
+    private fun prune(folder: File, extension: String, remove: (ReleaseAsset) -> Boolean) {
+        folder.listFiles()?.forEach { file ->
+            if (file.asset(extension)?.let(remove) == true) file.delete()
+        }
+    }
+
+    override suspend fun restore(current: Release): Release? = exclusive {
+        ready.listFiles().orEmpty().mapNotNull { it.asset("apk")?.release }.filter { it > current }
+            .sortedDescending().firstOrNull { verified(it) != null }
+    }
+
+    override suspend fun forInstall(release: Release): File? = exclusive { verified(release) }
+
+    private suspend fun verified(release: Release): File? {
+        for (file in ready.listFiles().orEmpty()) {
+            val asset = file.asset("apk")?.takeIf { it.release == release } ?: continue
+            if (optional { checkPackage(file, asset) } != null) return file
+            file.delete()
+        }
+        return null
+    }
+
+    private suspend fun checkPackage(file: File, asset: ReleaseAsset) {
+        if (!file.matches(asset)) throw UpdateProblem("安装包校验失败，请重新下载")
+        verify(file, asset.release)
+    }
+
+    override suspend fun prepare(release: Release, manual: Boolean, progress: (Int) -> Unit) = exclusive {
+        if (verified(release) != null) return@exclusive
+        val asset = transfer.asset(release)
+        val rejection = prepareDirectory(asset, manual)
+        val partial = File(directory, "${asset.name}.part")
+        // 下载恰好在最后一块写完时被打断，也可以直接进入校验。
+        if (!partial.matches(asset)) transfer.download(asset, partial, progress)
+        progress(100)
+        publish(partial, asset, rejection)
+        rejection.delete()
+        prune(ready, "apk") { it.release < release }
+    }
+
+    private fun prepareDirectory(asset: ReleaseAsset, manual: Boolean): File {
+        if (!ready.isDirectory && !ready.mkdirs()) throw IOException()
+        prune(directory, "part") { it != asset }
+        prune(directory, "rejected") { it != asset }
+        val rejection = File(directory, "${asset.name}.rejected")
+        // 调试签名和正式签名不能互相覆盖。换包或手动重试时重新核验。
+        if (!manual && rejection.length() in 1..512) throw UpdateProblem(rejection.readText(), incompatible = true)
+        return rejection
+    }
+
+    private suspend fun publish(partial: File, asset: ReleaseAsset, rejection: File) {
+        try {
+            checkPackage(partial, asset)
+        } catch (problem: UpdateProblem) {
+            partial.delete()
+            if (problem.incompatible) optional { rejection.writeText(problem.message.orEmpty()) }
+            throw problem
+        }
+        coroutineContext.ensureActive()
+        if (!partial.renameTo(File(ready, "${asset.name}.apk"))) throw IOException()
+    }
+}

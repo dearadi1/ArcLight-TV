@@ -7,6 +7,19 @@ import java.io.IOException
 
 class ReleasesTest {
     private fun release(tag: String) = requireNotNull(Release.parse(tag))
+    private class Packages : UpdateSource {
+        var stored: Release? = null
+        var downloads = 0
+        var download: suspend () -> Unit = {}
+        override suspend fun restore(current: Release) = stored?.takeIf { it > current }
+        override suspend fun prepare(release: Release, manual: Boolean, progress: (Int) -> Unit) {
+            downloads++
+            progress(50)
+            download()
+            stored = release
+        }
+        override suspend fun forInstall(release: Release) = null
+    }
 
     @Test fun stableVersionsUseNumericComponents() {
         assertTrue(release("v0.10.0") > release("0.9.15"))
@@ -30,7 +43,7 @@ class ReleasesTest {
     @Test fun manualRefreshBypassesIntervalAndAcknowledgementOnlyCoversOneVersion() = runBlocking {
         var calls = 0
         var now = 0L
-        val check = ReleaseCheck("0.9.0-debug", { now }) {
+        val check = ReleaseCheck("0.9.0-debug", { now }, Packages()) {
             release(listOf("0.8.9", "0.9.0", "0.10.0", "0.10.0", "0.10.1")[calls++])
         }
         check.check()
@@ -52,7 +65,7 @@ class ReleasesTest {
     }
 
     @Test fun customBuildWithUnknownVersionCanStillStart() = runBlocking {
-        val check = ReleaseCheck("local", { 0L }) { release("1.0.1") }
+        val check = ReleaseCheck("local", { 0L }, Packages()) { release("1.0.1") }
         check.check()
         assertTrue(check.failed)
         assertNull(check.update)
@@ -61,7 +74,7 @@ class ReleasesTest {
     @Test fun failureHasShortBackoffAndCanBeRetried() = runBlocking {
         var now = 0L
         var attempts = 0
-        val check = ReleaseCheck("1.0.0", { now }) {
+        val check = ReleaseCheck("1.0.0", { now }, Packages()) {
             if (attempts++ == 0) throw IOException()
             release("1.0.1")
         }
@@ -79,7 +92,7 @@ class ReleasesTest {
 
     @Test fun cancellationAndConcurrentChecksDoNotProduceWarnings() = runBlocking {
         var attempts = 0
-        val check = ReleaseCheck("1.0.0", { 0L }) {
+        val check = ReleaseCheck("1.0.0", { 0L }, Packages()) {
             if (attempts++ == 0) awaitCancellation()
             release("1.0.1")
         }
@@ -92,5 +105,75 @@ class ReleasesTest {
         assertFalse(check.failed)
         check.check()
         assertNotNull(check.pending)
+    }
+
+    @Test fun verifiedUpdateIsReusedAndOnlyNewVersionResetsLater() = runBlocking {
+        val packages = Packages()
+        var tag = "v1.0.1"
+        val check = ReleaseCheck("1.0.0", { 0L }, packages) { release(tag) }
+        check.check()
+        assertNull(check.ready)
+        check.prepare()
+        val first = requireNotNull(check.ready)
+        check.dismiss(first)
+        check.check(force = true)
+        check.prepare()
+        assertEquals(first, check.ready)
+        assertNull(check.pending)
+        assertEquals(1, packages.downloads)
+        tag = "v1.0.2"
+        check.check(force = true)
+        assertNull(check.ready)
+        assertEquals(tag, check.pending?.tag)
+        check.prepare()
+        assertEquals(tag, check.ready?.tag)
+        assertEquals(2, packages.downloads)
+    }
+
+    @Test fun cancelledDownloadCanResumeImmediatelyAndOnlyOneRuns() = runBlocking {
+        val packages = Packages().apply { download = { awaitCancellation() } }
+        val check = ReleaseCheck("1.0.0", { 0L }, packages) { release("1.0.1") }
+        check.check()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { check.prepare() }
+        assertEquals(50, check.progress)
+        check.prepare()
+        assertEquals(1, packages.downloads)
+        job.cancelAndJoin()
+        assertEquals(-1, check.progress)
+        assertNull(check.problem)
+        assertEquals(0L, check.retryDelay)
+        packages.download = {}
+        check.prepare()
+        assertEquals("1.0.1", check.ready?.version)
+    }
+
+    @Test fun retryDelayCanBeBypassedAndVanishedFileCannotInstall() = runBlocking {
+        val packages = Packages().apply { download = { throw IOException("不显示网络细节") } }
+        val check = ReleaseCheck("1.0.0", { 0L }, packages) { release("v1.0.1") }
+        check.check()
+        check.prepare()
+        assertEquals("下载失败，请稍后重试", check.problem)
+        assertNull(check.ready)
+        check.prepare()
+        assertEquals(1, packages.downloads)
+        packages.download = {}
+        check.requestDownload()
+        check.prepare()
+        assertEquals(2, packages.downloads)
+        assertNull(check.problem)
+        assertNull(check.forInstall(requireNotNull(check.ready)))
+        assertNull(check.ready)
+        assertNotNull(check.problem)
+    }
+
+    @Test fun offlineRestartOffersOnlyNewerVerifiedPackages() = runBlocking {
+        val packages = Packages().apply { stored = release("1.0.1") }
+        val check = ReleaseCheck("1.0.0", { 0L }, packages) { null }
+        check.check()
+        assertEquals(packages.stored, check.ready)
+        val installed = ReleaseCheck("1.0.1", { 0L }, packages) { null }
+        installed.check()
+        assertNull(installed.ready)
+        assertEquals(0, packages.downloads)
     }
 }

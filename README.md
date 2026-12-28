@@ -26,8 +26,10 @@
 
 ## 更新与播放偏好
 
-- 在 **片源与设置 → 关于弧光** 查看当前版本，点 **检查更新** 可随时重查。联网版进入前台的非播放页面后会检查 [GitHub 最新正式版](https://github.com/dearadi1/ArcLight-TV/releases/latest)。本次会话内成功后间隔 12 小时再查，失败后 30 分钟重试。检查只请求项目发版页，不附带片源配置和播放记录。
-- 有新版时选择 **查看新版** 打开发版页，或用手机扫码查看说明和 APK。下载和安装由你确认。点 **稍后** 可在本次会话内略过此版本，仍可从“关于弧光”重新打开。播放中和退到后台时不会弹出提醒。
+- 在 **片源与设置 → 关于弧光** 查看当前版本，点 **检查更新** 可随时重查。联网版进入前台的非播放页面后会检查 [GitHub 最新正式版](https://github.com/dearadi1/ArcLight-TV/releases/latest)。本次会话内成功后间隔 12 小时再查，检查失败后 30 分钟重试。检查和下载均不附带片源配置或观看记录。
+- 有新版时，应用在前台连续 8 秒无操作后自动下载。播放、详情预览、搜索、解析下载、离线下载和退到后台时会让出带宽。恢复空闲后可断点续传。在 **关于弧光** 可查看进度、主动下载或重试。
+- 核对 GitHub 附件的 SHA-256、包名、版本和签名后，应用会提示 **安装 / 稍后**。点 **安装** 后在 Android 系统中确认。首次安装可能需要先允许弧光安装应用，授权后按返回继续。点 **稍后** 本次会话不再提醒相同版本，仍可从 **关于弧光 → 安装新版** 继续。
+- 取消安装会保留已校验的 APK。升级成功后，应用清理自己下载的已安装版本和更早版本的更新文件，保留离线影片及其他应用下载的文件。若签名不同，请保留原应用并查看[升级说明](docs/install.md#应用内更新)。
 - 在 **片源与设置 → 播放偏好** 选择分辨率、字幕和音轨语言，点 **保存** 在本机生效。默认均为自动。按返回放弃本次编辑，选择 **恢复自动** 后仍需保存。导入、清除和导出片源均不改变或传出这些偏好。
 - 榜单选片只比较列表和详情都已确认的正片。进入详情时优先保留已有本地副本，否则在能确认同一集的线路中优先匹配偏好。自动换线仍先尝试同站可用线路。未设置偏好时沿用首个符合条件的结果。播放时可以手动改轨，下一集或切换线路时重新使用已保存的偏好。
 - 选择分辨率会优先使用目标档位，没有该档时优先选不超过目标的最高档。缺少目标语种时使用可用轨道。关闭字幕只影响可切换字幕，无法移除已压入画面的文字。
@@ -213,7 +215,9 @@ adb -s "$DEVICE" reverse --remove tcp:18758
 
 遥控联调用例见 [RemoteInstrumentedTest.kt](app/src/androidTest/java/tv/arclight/ui/RemoteInstrumentedTest.kt)。建议用空白模拟器，保留上文的样片映射和 `-e arcFixtures true`，在 runner 名之前添加 `-r -e class tv.arclight.ui.RemoteInstrumentedTest`。暂停扫码用例会解码屏幕上的二维码，检查收放控制栏、换码、恢复播放和关闭服务。浏览器用例使用 Android 8 及以上、WebView 92 及以上的测试环境，搜索“海报联调”可复现多页海报、坏图和无图。只提供蜂窝网络的旧模拟器可另加 `-e arcLoopback true`，仅测试 APK 会改用本机回环，此模式不覆盖局域网地址识别、开关界面、暂停扫码和监听端口关闭。检查每个用例的 `INSTRUMENTATION_STATUS_CODE`，只有 0 代表通过。
 
-[播放偏好测试](app/src/androidTest/java/tv/arclight/playback/TrackSelectionInstrumentedTest.kt)使用新生成的 `multi/levels.m3u8` 验证两档视频、双音轨、中文字幕、下载选轨和下一集恢复偏好。[弹窗测试](app/src/androidTest/java/tv/arclight/ui/ViewingPreferencesInstrumentedTest.kt)使用模拟的更高版本验证非播放提醒，也覆盖保存偏好、批量下载和遥控器翻阅。
+[播放偏好测试](app/src/androidTest/java/tv/arclight/playback/TrackSelectionInstrumentedTest.kt)使用新生成的 `multi/levels.m3u8` 验证两档视频、双音轨、中文字幕、下载选轨和下一集恢复偏好。[弹窗测试](app/src/androidTest/java/tv/arclight/ui/ViewingPreferencesInstrumentedTest.kt)使用模拟的新版本验证播放时暂停下载、退出播放后恢复和延后提醒，也覆盖保存偏好、批量下载和遥控器翻阅。
+
+[更新传输测试](app/src/test/java/tv/arclight/data/UpdatePackagesTest.kt)使用本机服务验证附件校验、跳转限制、断点续传和清理范围。[安装测试](app/src/androidTest/java/tv/arclight/UpdateInstallInstrumentedTest.kt)检查系统读包、只读授权和更新目录隔离。验证完整升级时，在独立模拟器上用同一密钥签署两个递增版本，依次检查取消安装、覆盖安装和旧包清理，保留已有离线样片以复核续播。
 
 [片源文件测试](app/src/androidTest/java/tv/arclight/ui/SiteTransferInstrumentedTest.kt)使用合成配置验证导出、只读分享、打开文件、导入确认和清除操作。请在没有个人片源和备份的独立模拟器上运行。
 
