@@ -799,12 +799,13 @@ class RemoteInstrumentedTest {
                     }
                     return key
                 }
-                // The timeline can expose the duration before the first frame is ready.
-                // Playback ignores seeks during startup, so wait for actual progress.
+                // 换集后可能先有时长再起播。每次定位前都要等到进度推进，否则播放器仍会忽略跳转。
+                fun JSONObject.hasStarted(title: String) =
+                    optString("title") == title && getLong("length") > 2000 &&
+                        getLong("position") > 0 && getBoolean("playing") && !getBoolean("buffering")
+
                 fun Phone.playing(title: String): JSONObject = state("playing " + title) {
-                    val p = it.optJSONObject("player")
-                    p?.optString("title") == title && p.getLong("length") > 2000 &&
-                        p.getLong("position") > 0 && p.getBoolean("playing") && !p.getBoolean("buffering")
+                    it.optJSONObject("player")?.hasStarted(title) == true
                 }.getJSONObject("player")
                 connect().use { phone ->
                     grant(true)
@@ -864,8 +865,8 @@ class RemoteInstrumentedTest {
                         phone.request("resume", "pid" to pid)
                         val secondEpisode = phone.state("episode two plays before the queued film") {
                             val p = it.optJSONObject("player")
-                            p?.optString("title") == "湖畔来信" && p.optInt("index") == 1 && p.optBoolean("playing") &&
-                                p.optLong("length") > 2000 && p.optString("after") == "QUEUE" && it.optInt("queue") == 1
+                            p?.hasStarted("湖畔来信") == true && p.optInt("index") == 1 &&
+                                p.optString("after") == "QUEUE" && it.optInt("queue") == 1
                         }.getJSONObject("player")
                         phone.request("seek", "pid" to secondEpisode.getString("pid"),
                             "value" to secondEpisode.getLong("length") - 1500)
