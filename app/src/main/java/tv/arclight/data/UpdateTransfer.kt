@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -48,6 +49,14 @@ private fun HttpUrl.isReleaseAssetHost() = isHttps && port == 443 && host in ass
 internal class UpdateTransfer(base: OkHttpClient, private val availableBytes: (File) -> Long) {
     // 片源客户端可能携带用户请求头。下载只复用匿名连接池，且先核对跳转目标再发请求。
     private val client = base.newBuilder().followRedirects(false).build()
+
+    // 更新说明是可选内容，独立限时，不让发版网页的加载速度影响安装。
+    suspend fun notes(release: Release): String? = withTimeoutOrNull(6_000L) {
+        read(Request.Builder().url(release.page).build()) { response ->
+            if (response.code != 200) return@read null
+            release.notesFromPage(response.body.byteStream().readBounded(512 * 1024))
+        }
+    }
 
     suspend fun asset(release: Release): ReleaseAsset {
         val request = Request.Builder().url("$RELEASES/expanded_assets/${release.tag}").build()

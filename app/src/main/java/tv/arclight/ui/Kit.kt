@@ -18,6 +18,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 
@@ -464,6 +467,21 @@ fun Chip(text: String, color: Color = Secondary, bg: Color = Raised) {
 fun Progress(fraction: Float, modifier: Modifier = Modifier, color: Color = Ink) {
     Box(modifier.fillMaxWidth().clip(Pill).background(Ink.copy(alpha = .24f))) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(color))
+    }
+}
+
+// 翻页时保留按钮焦点和少量上下文，左右键仍可选择操作。
+@Composable
+internal fun Modifier.pageText(scroll: ScrollState): Modifier {
+    val scope = rememberCoroutineScope()
+    return onPreviewKeyEvent { event ->
+        val direction = when (event.key) {
+            Key.DirectionUp -> -1
+            Key.DirectionDown -> 1
+            else -> return@onPreviewKeyEvent false
+        }
+        if (event.type == KeyEventType.KeyDown) scope.launch { scroll.scrollBy(scroll.viewportSize * .8f * direction) }
+        true
     }
 }
 

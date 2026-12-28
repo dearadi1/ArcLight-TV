@@ -3,7 +3,6 @@ package tv.arclight.ui
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,13 +16,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MimeTypes
-import kotlinx.coroutines.launch
 import tv.arclight.LocalDownload
 import tv.arclight.Theater
 import tv.arclight.data.*
@@ -56,7 +53,6 @@ internal fun SummarySheet(film: Film, local: Boolean, close: () -> Unit) {
 
 @Composable
 private fun SummaryNavigation(scroll: ScrollState, close: () -> Unit) {
-    val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         if (scroll.canScrollForward || scroll.canScrollBackward) {
@@ -67,16 +63,7 @@ private fun SummaryNavigation(scroll: ScrollState, close: () -> Unit) {
                 drawRect(Accent, size = Size(size.width * fraction, size.height))
             })
         } else Spacer(Modifier.weight(1f))
-        // 固定焦点，保留完整自然段，遥控器翻页时有少量上下文重叠。
-        Action("关闭", modifier = Modifier.focusRequester(rememberInitialFocus()).onPreviewKeyEvent { event ->
-            val direction = when (event.key) {
-                Key.DirectionUp -> -1
-                Key.DirectionDown -> 1
-                else -> return@onPreviewKeyEvent false
-            }
-            if (event.type == KeyEventType.KeyDown) scope.launch { scroll.scrollBy(scroll.viewportSize * .8f * direction) }
-            true
-        }, onClick = close)
+        Action("关闭", modifier = Modifier.focusRequester(rememberInitialFocus()).pageText(scroll), onClick = close)
     }
 }
 

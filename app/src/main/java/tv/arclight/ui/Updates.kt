@@ -7,7 +7,10 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,12 +48,17 @@ internal fun ReleaseReminder(
         }
     }
     val update = releases.update ?: return
+    val available = resumed && !blocked && vm.page != Page.DETAIL
+    // 与 APK 并行读取说明。安装包就绪后沿用同一任务，不等待说明才允许安装。
+    if (available && releases.notes == null && (releases.progress >= 0 || releases.ready == update)) {
+        LaunchedEffect(releases, update) { releases.loadNotes(update) }
+    }
     if (releases.ready == update && releases.pending == null) return
     var shown by remember(update) { mutableStateOf(false) }
     // 授权和安装时系统会接管前台，保留已打开的弹窗以接收返回结果。
     if (shown && releases.ready == update) {
         UpdateSheet(releases, update) { releases.dismiss(update) }
-    } else if (resumed && !blocked && vm.page != Page.DETAIL) {
+    } else if (available) {
         IdleDownload(vm, releases, update, idleMillis) { shown = true }
     }
 }
@@ -89,23 +97,29 @@ private fun ReleaseCheck.description(): String = when {
 }
 
 @Composable
-internal fun AboutUpdates(releases: ReleaseCheck, viewRelease: () -> Unit) {
+internal fun AboutUpdates(releases: ReleaseCheck, install: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val update = releases.update
+    var browserError by remember(update) { mutableStateOf(false) }
     LaunchedEffect(releases) { releases.check() }
     val warning = releases.problem != null || releases.failed && update == null
     Label(releases.description(), 15, if (warning) Warn else Accent, true, lines = 2)
+    if (browserError) Label("未找到浏览器，可在其他设备上查看 GitHub 发版页。", 14, Warn, lines = 2)
     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Action("检查更新", Mark.REFRESH, small = true, keepLabel = true,
             modifier = Modifier.focusRequester(rememberInitialFocus())) {
+            browserError = false
             scope.launch { releases.check(force = true) }
         }
-        if (update != null) UpdateActions(releases, viewRelease)
+        if (update != null) UpdateActions(releases, install) {
+            browserError = !openSystemPage { context.startActivity(Intent(Intent.ACTION_VIEW, update.page.toUri())) }
+        }
     }
 }
 
 @Composable
-private fun UpdateActions(releases: ReleaseCheck, viewRelease: () -> Unit) {
+private fun UpdateActions(releases: ReleaseCheck, install: () -> Unit, viewRelease: () -> Unit) {
     val busy = releases.progress >= 0 || releases.requested
     val title = when {
         releases.ready != null -> "安装新版"
@@ -115,9 +129,13 @@ private fun UpdateActions(releases: ReleaseCheck, viewRelease: () -> Unit) {
     }
     // 下载状态改变时复用同一个按钮，避免遥控器焦点随按钮一起消失。
     Action(title, primary = true, small = true) {
-        if (releases.ready != null || busy) viewRelease() else releases.requestDownload()
+        when {
+            releases.ready != null -> install()
+            busy -> viewRelease()
+            else -> releases.requestDownload()
+        }
     }
-    if (releases.ready == null && !busy) Action("发版页", small = true, onClick = viewRelease)
+    if (!busy) Action("发版页", small = true, onClick = viewRelease)
 }
 
 private fun Context.canInstall() = try {
@@ -138,7 +156,6 @@ private inline fun openSystemPage(block: () -> Unit): Boolean = try {
 @Composable
 internal fun UpdateSheet(releases: ReleaseCheck, release: Release, close: () -> Unit) {
     val context = LocalContext.current
-    val ready = releases.ready == release
     var error by remember(release) { mutableStateOf<String?>(null) }
     var installing by remember(release) { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -152,45 +169,78 @@ internal fun UpdateSheet(releases: ReleaseCheck, release: Release, close: () -> 
         installing = false
         if (file == null) error = "安装包已失效，请重新下载"
         else if (!openSystemPage { context.startActivity(context.installUpdateIntent(file)) }) {
-            error = "无法打开系统安装程序，请扫码查看发版页"
+            error = "无法打开系统安装程序，请从关于弧光查看发版页。"
         }
     }
     val description = when {
         installing -> "正在校验安装包…"
         error != null -> error.orEmpty()
-        !ready -> "请扫码查看 GitHub 正式版，或在浏览器中打开。"
-        !context.canInstall() -> "安装包已校验。首次安装需在系统设置中允许弧光安装应用。"
-        else -> "安装包已下载并校验，选择安装后请在系统中确认。"
+        !context.canInstall() -> "首次安装需在系统设置中允许弧光安装应用。"
+        else -> "安装包已校验，请在系统中确认安装。"
     }
-    Sheet("发现新版弧光", close, 510.dp) {
-        UpdateSummary(release, description, error != null)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val first = Modifier.focusRequester(rememberInitialFocus())
-            if (ready) Action("安装", modifier = first, primary = true) {
-                error = null
-                if (context.canInstall()) installing = true
-                else if (Build.VERSION.SDK_INT >= 26 && !openSystemPage {
-                    permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()))
-                }) error = "无法打开授权设置，请扫码查看发版页"
-            }
-            Action("稍后", modifier = if (ready) Modifier else first, onClick = close)
-            if (!ready || error != null) Action("发版页") {
-                if (!openSystemPage { context.startActivity(Intent(Intent.ACTION_VIEW, release.page.toUri())) }) {
-                    error = "未找到浏览器，请用手机扫码"
-                }
+    UpdateDialog(release, releases.notes, description, error != null, close) {
+        if (installing) return@UpdateDialog
+        error = null
+        if (context.canInstall()) installing = true
+        else if (Build.VERSION.SDK_INT >= 26 && !openSystemPage {
+            permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()))
+        }) error = "无法打开授权设置，请在系统中允许弧光安装应用。"
+    }
+}
+
+@Composable
+private fun UpdateDialog(
+    release: Release, notes: String?, description: String, warning: Boolean, close: () -> Unit, install: () -> Unit,
+) {
+    val layout = LocalLayout.current
+    val scroll = rememberScrollState()
+    Sheet("发现新版弧光", close, 574.dp, header = {
+        if (!layout.narrow) Label("当前 ${BuildConfig.VERSION_NAME}   →   ", 14, Secondary)
+        Label("v${release.version}", 19, Accent, true)
+    }) {
+        NotesPanel(notes, scroll, Modifier.fillMaxWidth().weight(1f, false))
+        val color = if (warning) Warn else Secondary
+        if (layout.narrow) Label(description, 13, color, lines = 3)
+        Row(Modifier.fillMaxWidth().pageText(scroll), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Action("安装", modifier = Modifier.focusRequester(rememberInitialFocus()), primary = true, onClick = install)
+            Action("稍后", onClick = close)
+            if (!layout.narrow) {
+                Spacer(Modifier.weight(1f))
+                Label(description, 13, color, lines = 2, modifier = Modifier.widthIn(max = 292.dp))
             }
         }
     }
 }
 
 @Composable
-private fun UpdateSummary(release: Release, description: String, warning: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        LinkCode(release.page, if (LocalLayout.current.compact) 106.dp else 132.dp, "扫码查看 GitHub 正式版")
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Label("v${release.version}", 22, Accent, true)
-            Label("当前 ${BuildConfig.VERSION_NAME}", 14, Secondary)
-            Label(description, 14, if (warning) Warn else Secondary, lines = 4)
+private fun NotesPanel(notes: String?, scroll: ScrollState, modifier: Modifier) {
+    val compact = LocalLayout.current.short
+    Column(modifier.glass(14.dp, GlassCardFill).padding(if (compact) 10.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label("本次更新", 15, Accent, true, modifier = Modifier.weight(1f))
+            if (scroll.canScrollForward || scroll.canScrollBackward) {
+                Label(if (directionalInput()) "上下翻阅" else "滑动查看更多", 13, Secondary)
+            }
+        }
+        val lines = remember(notes) { notes?.lines().orEmpty() }
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                notes == null -> Label("正在读取更新说明…", 15, Secondary)
+                notes.isBlank() -> Label("此版本暂无可用的更新说明。", 15, Secondary, lines = 2)
+                else -> lines.forEach { line -> NoteLine(line) }
+            }
         }
     }
+}
+
+@Composable
+private fun NoteLine(line: String) {
+    if (line.startsWith("• ")) {
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Label("•", 16, Accent, true)
+            Label(line.drop(2), 16, Ink, lines = Int.MAX_VALUE)
+        }
+    } else Label(line, 16, Ink, lines = Int.MAX_VALUE)
 }

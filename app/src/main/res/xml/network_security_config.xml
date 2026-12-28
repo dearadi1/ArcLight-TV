@@ -1,0 +1,15 @@
+<network-security-config>
+    <!-- 保留片源的 HTTP 兼容性，仍由应用按用户授权控制。 -->
+    <base-config cleartextTrafficPermitted="true" />
+    <!-- Android 7.0 缺少 ISRG Root X1，只为发版页和允许的附件域名补齐公开根证书。 -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
+        <domain includeSubdomains="false">objects.githubusercontent.com</domain>
+        <domain includeSubdomains="false">github-releases.githubusercontent.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

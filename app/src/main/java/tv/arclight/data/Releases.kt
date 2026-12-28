@@ -35,7 +35,7 @@ internal data class Release private constructor(val tag: String, private val par
             return Release(tag, match.groupValues.drop(1).map(String::toInt))
         }
 
-        // 只读取本项目最新正式版的跳转目标，展示和扫码地址始终由固定仓库与版本号重建。
+        // 只读取本项目最新正式版的跳转目标，发版地址始终由固定仓库与版本号重建。
         fun redirect(location: String?): Release? {
             val target = "$RELEASES/latest".toHttpUrl().resolve(location ?: return null) ?: return null
             val tag = target.pathSegments.last()
@@ -53,6 +53,9 @@ internal class ReleaseCheck(
     private val current = Release.installed(installed)
     private var prepared by mutableStateOf<Release?>(null)
     private var retryAt = 0L
+    // null 表示尚未读完，空串表示本轮没有可显示的说明，避免反复请求。
+    var notes by mutableStateOf<String?>(null)
+        private set
     var requested by mutableStateOf(false)
         private set
     var progress by mutableIntStateOf(-1)
@@ -81,6 +84,7 @@ internal class ReleaseCheck(
         try {
             val found = if (current == null) null else optional { fetch() }
             failed = found == null
+            if (force && notes == "") notes = null
             if (found != null) select(found)
             else if (current != null && latest == null) restore(current)
             nextCheck = now() + if (failed) RETRY_INTERVAL else CHECK_INTERVAL
@@ -92,6 +96,7 @@ internal class ReleaseCheck(
     private fun select(release: Release) {
         if (latest == release) return
         latest = release
+        notes = null
         prepared = null
         problem = null
         retryAt = 0L
@@ -103,6 +108,13 @@ internal class ReleaseCheck(
         val cached = optional { packages.restore(installed) } ?: return
         select(cached)
         prepared = cached
+    }
+
+    suspend fun loadNotes(release: Release) {
+        if (update != release || notes != null) return
+        val text = optional { packages.notes(release) }
+        // 手动检查可能在请求期间发现下一版，不能让迟到的说明覆盖新版本。
+        if (update == release) notes = text.orEmpty()
     }
 
     fun requestDownload() {
