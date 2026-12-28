@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.transform
@@ -87,8 +88,9 @@ data class SearchState(
 class Theater(application: Application) : AndroidViewModel(application) {
     val app = application as ArcLightApp
     val sources = app.sources.state
+    internal val lastInteraction = MutableStateFlow(0L)
     internal val releases by lazy {
-        ReleaseCheck(BuildConfig.VERSION_NAME, android.os.SystemClock::elapsedRealtime, app.network::latestRelease)
+        ReleaseCheck(BuildConfig.VERSION_NAME, android.os.SystemClock::elapsedRealtime, app.updates, app.network::latestRelease)
     }
     val settings get() = sources.value ?: Settings()
     internal var detailPreview: DetailPreview? = null

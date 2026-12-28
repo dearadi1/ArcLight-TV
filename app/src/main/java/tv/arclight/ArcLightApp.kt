@@ -1,6 +1,7 @@
 package tv.arclight
 
 import android.app.Application
+import android.os.Build
 import androidx.room.Room
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -12,16 +13,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import tv.arclight.data.LibraryDb
 import tv.arclight.data.CinemaArtwork
 import tv.arclight.data.DeviceWallpaper
+import tv.arclight.data.LibraryDb
 import tv.arclight.data.Network
+import tv.arclight.data.Release
 import tv.arclight.data.Settings
 import tv.arclight.data.SiteStore
 import tv.arclight.data.SkipStore
-import tv.arclight.data.pruneSharedSites
 import tv.arclight.data.SubjectYears
+import tv.arclight.data.UpdatePackages
+import tv.arclight.data.pruneSharedSites
+import tv.arclight.data.verifyUpdate
 import tv.arclight.download.OfflineStore
+import java.io.File
 
 class ArcLightApp : Application(), SingletonImageLoader.Factory {
     val appScope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
@@ -31,16 +36,27 @@ class ArcLightApp : Application(), SingletonImageLoader.Factory {
     internal val skips by lazy { SkipStore(this) }
     val library by lazy { Room.databaseBuilder(this, LibraryDb::class.java, "library.db").build().library() }
     val network by lazy { Network { sources.state.value ?: Settings() } }
-    internal val cinema by lazy { CinemaArtwork(java.io.File(cacheDir, "cinema-art-v3"), network::stillJson) }
-    internal val years by lazy { SubjectYears(java.io.File(cacheDir, "chart-years"), network::chartJson) }
+    internal val cinema by lazy { CinemaArtwork(File(cacheDir, "cinema-art-v3"), network::stillJson) }
+    internal val years by lazy { SubjectYears(File(cacheDir, "chart-years"), network::chartJson) }
     internal val online get() = checkSelfPermission(android.Manifest.permission.INTERNET) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
     val offline by lazy { OfflineStore(this) }
+    internal val updates by lazy {
+        UpdatePackages(File(filesDir, "updates"), network.updateTransfer, Build.VERSION.SDK_INT, ::verifyUpdate)
+    }
+
+    internal suspend fun cleanupUpdates() {
+        if (!File(filesDir, "updates").isDirectory) return
+        Release.installed(BuildConfig.VERSION_NAME)?.let { updates.cleanup(it) }
+    }
 
     override fun onCreate() {
         super.onCreate()
         sources
-        appScope.launch(Dispatchers.IO) { pruneSharedSites(this@ArcLightApp) }
+        appScope.launch(Dispatchers.IO) {
+            pruneSharedSites(this@ArcLightApp)
+            cleanupUpdates()
+        }
     }
 
     @OptIn(ExperimentalCoilApi::class)

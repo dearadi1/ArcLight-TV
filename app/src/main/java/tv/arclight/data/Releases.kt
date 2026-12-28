@@ -1,9 +1,13 @@
 package tv.arclight.data
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.File
 
 internal const val RELEASES = "https://github.com/dearadi1/ArcLight-TV/releases"
 internal const val CHECK_INTERVAL = 12 * 60 * 60_000L
@@ -24,6 +28,8 @@ internal data class Release private constructor(val tag: String, private val par
     }
 
     companion object {
+        fun installed(version: String) = parse(version.substringBefore('-').substringBefore('+'))
+
         fun parse(tag: String): Release? {
             val match = stableTag.matchEntire(tag) ?: return null
             return Release(tag, match.groupValues.drop(1).map(String::toInt))
@@ -41,9 +47,18 @@ internal data class Release private constructor(val tag: String, private val par
 internal class ReleaseCheck(
     installed: String,
     private val now: () -> Long,
+    private val packages: UpdateSource,
     private val fetch: suspend () -> Release?,
 ) {
-    private val current = Release.parse(installed.substringBefore('-').substringBefore('+'))
+    private val current = Release.installed(installed)
+    private var prepared by mutableStateOf<Release?>(null)
+    private var retryAt = 0L
+    var requested by mutableStateOf(false)
+        private set
+    var progress by mutableIntStateOf(-1)
+        private set
+    var problem by mutableStateOf<String?>(null)
+        private set
     private var nextCheck = 0L
     private var acknowledged by mutableStateOf("")
     var checking by mutableStateOf(false)
@@ -54,6 +69,8 @@ internal class ReleaseCheck(
         private set
     val update get() = latest?.takeIf { current != null && it > current }
     val pending get() = update?.takeUnless { it.tag == acknowledged }
+    val ready get() = prepared?.takeIf { it == update }
+    val retryDelay get() = (retryAt - now()).coerceAtLeast(0L)
     val delayMillis get() = (nextCheck - now()).coerceAtLeast(1_000L)
 
     fun dismiss(release: Release) { acknowledged = release.tag }
@@ -64,10 +81,73 @@ internal class ReleaseCheck(
         try {
             val found = if (current == null) null else optional { fetch() }
             failed = found == null
-            if (found != null) latest = found
+            if (found != null) select(found)
+            else if (current != null && latest == null) restore(current)
             nextCheck = now() + if (failed) RETRY_INTERVAL else CHECK_INTERVAL
         } finally {
             checking = false
         }
+    }
+
+    private fun select(release: Release) {
+        if (latest == release) return
+        latest = release
+        prepared = null
+        problem = null
+        retryAt = 0L
+        requested = false
+    }
+
+    // 在上次点过“稍后”的电视暂时断网时，仍可安装已校验的本地版本。
+    private suspend fun restore(installed: Release) {
+        val cached = optional { packages.restore(installed) } ?: return
+        select(cached)
+        prepared = cached
+    }
+
+    fun requestDownload() {
+        if (update == null || ready != null || progress >= 0) return
+        retryAt = 0L
+        requested = true
+    }
+
+    suspend fun prepareWhenDue(release: Release) {
+        while (release == update && ready == null) {
+            delay(retryDelay)
+            if (release != update) return
+            prepare()
+            if (retryDelay == 0L) return
+        }
+    }
+
+    suspend fun prepare() {
+        val release = update ?: return
+        if (ready != null || progress >= 0 || retryDelay > 0L) return
+        progress = 0
+        problem = null
+        try {
+            packages.prepare(release, requested) { progress = it }
+            if (release == update) prepared = release
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (release != update) return
+            problem = (error as? UpdateProblem)?.message ?: "下载失败，请稍后重试"
+            retryAt = now() + if (error is UpdateProblem) CHECK_INTERVAL else RETRY_INTERVAL
+        } finally {
+            progress = -1
+            requested = false
+        }
+    }
+
+    suspend fun forInstall(release: Release): File? {
+        if (release != ready) return null
+        val file = optional { packages.forInstall(release) }
+        if (release != ready) return null
+        if (file == null) {
+            prepared = null
+            problem = "安装包已失效，请重新下载"
+        }
+        return file
     }
 }
