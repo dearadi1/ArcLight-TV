@@ -1,25 +1,21 @@
 package tv.arclight.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
-import tv.arclight.LocalDownload
 import tv.arclight.Theater
 import tv.arclight.data.*
 import tv.arclight.download.*
@@ -33,25 +29,31 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
     val saved = remember(downloads, choice) { downloads.playbackCopy(choice) }
     val preview = remember(downloads, choice) { downloads.previewCopy(choice, saved) }
     val local = vm.downloadDetail
-    val pos = bookmark?.positionFor(choice) ?: 0L
+    var info by remember(choice, saved?.startedAt) {
+        mutableStateOf(saved?.meta?.selectedTracks ?: vm.inspector.known(choice))
+    }
+    val pos = vm.detailPosition(choice, bookmark)
     val first = rememberInitialFocus(film.key)
     var dialog by remember(film.key) { mutableStateOf("") }
     val close = { dialog = "" }
     Box(Modifier.fillMaxSize()) {
         val artwork = rememberCinemaArt(film, settleMs = 150)
         Backdrop(film, Modifier.matchParentSize(), detail = true, art = artwork)
-        // Browsing an overlay doesn't change the episode or the preview's lifetime.
-        DetailVideo(vm, choice, preview, pos, Modifier.matchParentSize())
+        // 弹窗独立于预览会话，避免关闭弹窗时重启视频。
+        DetailVideo(vm, choice, preview, pos, Modifier.matchParentSize()) { info = it }
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = Edge)
             .padding(top = if (layout.compact) 10.dp else 24.dp)) {
             Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                 IconAction("返回", Mark.BACK, small = true) { vm.back() }
                 Spacer(Modifier.weight(1f))
+                val labelWidth = minOf(460.dp, layout.contentWidth - if (local && layout.compact) 219.dp else 155.dp).coerceAtLeast(80.dp)
+                Label(info.label, if (layout.narrow) 11 else 13, Ink, lines = 2,
+                    modifier = Modifier.widthIn(max = labelWidth).glass(12.dp).padding(horizontal = 9.dp, vertical = 3.dp))
                 if (local) {
                     Action("在线详情与选集", Mark.GLOBE, small = true, keepLabel = layout.compact) { vm.details(film.copy(lines = emptyList())) }
                 } else {
-                    Action("${film.siteName}   ·   换源", Mark.SWAP, Modifier.widthIn(max = if (layout.narrow) 218.dp else 290.dp), small = true, keepLabel = layout.compact) { dialog = "source" }
+                    Action("换源", Mark.SWAP, small = true, keepLabel = true) { dialog = "source" }
                 }
             }
             val featureHeight = layout.detailHeight
@@ -98,7 +100,7 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                 Label("    共 ${choice.track.episodes.size} 集", 14, Secondary)
                 Spacer(Modifier.weight(1f))
                 val episode = buildList {
-                    add(saved?.meta?.line ?: choice.track.name)
+                    if (!local) add("线路 ${choice.line + 1}")
                     add(choice.episode.label)
                     when {
                         saved?.streaming == true -> add("边下边播")
@@ -117,17 +119,8 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
     }
     when (dialog) {
         "source" -> AlternativesSheet(vm, choice, close) { candidate, _ -> vm.select(candidate) }
-        "download" -> DownloadSheet(choice, close)
-        "summary" -> Sheet(film.title, close, 650.dp) {
-            val top = rememberInitialFocus()
-            LazyColumn(Modifier.weight(1f, false), contentPadding = PaddingValues(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(listOf(film.description, film.actors.takeIf { it.isNotBlank() }?.let { "主演   $it" }.orEmpty(), film.summary).filter { it.isNotBlank() }.flatMap { it.chunked(240) }) { index, part ->
-                    Tile(Modifier.fillMaxWidth().focusAt(top, index == 0), zoom = 1f, click = {}) {
-                        Label(part, 16, Secondary, lines = 11, modifier = Modifier.padding(10.dp))
-                    }
-                }
-            }
-        }
+        "download" -> DownloadSheet(vm, choice, close)
+        "summary" -> SummarySheet(film, local, close)
     }
 }
 
@@ -160,7 +153,7 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
     }
     val pending = inspect
     if (pending != null) {
-        Sheet("选择版本  ·  ${pending.film.siteName}", { inspect = null }, 680.dp) {
+        Sheet("选择版本", { inspect = null }, 680.dp) {
             Label("${pending.film.title}  ·  ${pending.film.description}", 16, Ink, true, 2)
             Label("无法确认是同一版本或集号，选择后从头开始。", 14, Warn)
             EpisodeGrid(pending, Modifier.weight(1f, false), columns = 5, initialFocus = true) {
@@ -172,13 +165,28 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
     Sheet("换源与换线", close, 660.dp) {
         Label("${current.film.title}   /   ${current.episode.label}", 15, Secondary)
         val first = rememberInitialFocus()
-        val options = (listOf(current.film) + results).flatMap { film -> film.lines.indices.map { i -> film to i } }
+        val options = remember(current, results.size) {
+            (listOf(current.film) + results).distinctBy { it.key }.flatMap { film ->
+                film.lines.indices.map { index -> film to index }
+            }
+        }
         LazyColumn(Modifier.weight(1f, false), contentPadding = PaddingValues(6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(options) { index, (film, i) ->
                 val line = film.lines[i]
-                val matched = Matching.episodeIndex(current, film, line)
+                val matched = remember(current, film, i) { Matching.episodeIndex(current, film, line) }
                 val active = current.film.key == film.key && current.line == i
+                val candidate = remember(current, film, i) {
+                    if (active) current else Choice(film, i, matched ?: 0)
+                }
+                val known = remember(candidate) { vm.inspector.known(candidate) }
+                val info by produceState(known, candidate) {
+                    // 只探测用户停留时可见的同集线路，避免快速滚动导致无效请求。
+                    if (matched != null || active) {
+                        delay(220)
+                        value = vm.inspector.inspect(candidate)
+                    }
+                }
                 Tile(Modifier.fillMaxWidth().focusAt(first, index == 0), 11.dp, if (active) Color(0xFF364058) else Night, zoom = 1.01f,
                     click = {
                         when {
@@ -190,8 +198,9 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
                     Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Label("${film.siteName}  ·  ${line.name}", 16, bold = true)
-                            Label(listOf(film.year, film.category, film.language, film.note).filter { it.isNotBlank() }.joinToString("  ·  "), 13, Secondary)
+                            Label("线路 ${index + 1}   ·   ${info.videoName}", 16, bold = true)
+                            Label("${info.textName}   ·   ${info.audioName}", 14, Secondary, lines = 2)
+                            if (!active && matched == null) Label(film.description, 13, Muted)
                         }
                         when {
                             active -> Chip("当前线路", Accent)
@@ -204,53 +213,5 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
         }
         if (loading) Label("正在查找…", 14, Muted)
         else if (results.isEmpty() && options.size == 1) Label("暂无其他线路", 14, Muted)
-    }
-}
-
-@Composable
-fun DownloadSheet(choice: Choice, close: () -> Unit) {
-    var selected by remember { mutableStateOf(setOf(choice.index)) }
-    val all = choice.track.episodes.indices
-    var quality by remember { mutableStateOf(Quality()) }
-    val download = LocalDownload.current
-    val first = rememberInitialFocus()
-    val compact = LocalLayout.current.compact
-    Sheet("离线下载  ·  ${choice.film.title}", close, 720.dp) {
-        Label("${choice.film.siteName}  ·  ${choice.track.name}", 14, Secondary)
-        val isAdaptive = choice.episode.url.substringBefore('?').lowercase().let { it.endsWith(".m3u8") || it.endsWith(".mpd") } ||
-            webUrl(choice.episode.url)?.queryParameter("format").equals("m3u8", true)
-        if (isAdaptive) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val labels = quality.description.split("  ·  ")
-                Action(labels[0], small = true) {
-                    quality = quality.copy(height = when (quality.height) { 1080 -> 720; 720 -> 480; 480 -> 0; else -> 1080 })
-                }
-                Action(labels[1], small = true) {
-                    quality = quality.copy(audio = when (quality.audio) { "" -> "zh"; "zh" -> "en"; "en" -> "ja"; else -> "" })
-                }
-                Action(labels[2], small = true) {
-                    quality = quality.copy(text = when (quality.text) { "" -> "zh"; "zh" -> "en"; else -> "" })
-                }
-            }
-        }
-        if (all.count() > 1) {
-            EpisodeGrid(choice, Modifier.heightIn(max = 150.dp).weight(1f, false), 5, selected) {
-                selected = if (it in selected) selected - it else selected + it
-            }
-        } else Label(choice.episode.label, 16, bold = true)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Action("加入队列（${selected.size}）", Mark.SAVE, Modifier.focusRequester(first), primary = true, keepLabel = compact) {
-                if (selected.isNotEmpty()) {
-                    close()
-                    download(selected.sorted().map { choice.copy(index = it) }, quality)
-                }
-            }
-            if (all.count() > 1) {
-                Action(if (selected.size == all.count()) "取消全选" else "全选", Mark.ALL, chosen = selected.size == all.count(), keepLabel = compact) {
-                    selected = if (selected.size == all.count()) emptySet() else all.toSet()
-                }
-            }
-            IconAction("取消", Mark.CLOSE, onClick = close)
-        }
     }
 }

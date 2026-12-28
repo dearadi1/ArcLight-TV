@@ -86,8 +86,9 @@ data class Settings(
     val wallpaperFile: String = "",
     val phoneRemote: Boolean = false,
     val wallpaperFiles: List<String> = emptyList(),
+    val tracks: TrackPreferences = TrackPreferences(),
 ) {
-    val active get() = sites.filter { it.enabled && (allowHttp || it.api.isHttps) }
+    val active = sites.filter { it.enabled && (allowHttp || it.api.isHttps) }
     private fun sourceList() = JSONObject()
         .put("sites", JSONArray().apply { sites.forEach { put(it.json()) } })
 

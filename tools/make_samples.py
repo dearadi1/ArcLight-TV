@@ -122,4 +122,17 @@ X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:133200
 ''', encoding="utf-8")
 
 
+def multi_resolution():
+    # 保留原有单画质样片，另建多档清单验证下载和播放是否选中同一组轨道。
+    output = root / "multi"
+    source = output / "hd.mp4"
+    generate(source, 48)
+    run("-i", source, "-map", "0:v", "-c", "copy", "-hls_time", "4", "-hls_playlist_type", "vod",
+        "-hls_segment_filename", output / "hd%04d.ts", output / "hd.m3u8")
+    base = (output / "index.m3u8").read_text()
+    extra = '#EXT-X-STREAM-INF:BANDWIDTH=950000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="audio",SUBTITLES="subs"'
+    (output / "levels.m3u8").write_text(f"{base}{extra}\nhd.m3u8\n")
+
+
 multi_audio()
+multi_resolution()

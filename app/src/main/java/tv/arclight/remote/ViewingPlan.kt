@@ -7,13 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import tv.arclight.data.Choice
 import tv.arclight.data.Film
+import tv.arclight.data.advertised
 
 internal enum class AfterEpisode { PAUSE, QUEUE, SERIES, STOP }
 
 /** Queue entries retain the exact requested edition and label, not a possibly expiring media URL. */
 internal class RequestItem(
     val id: Int, val film: Film, val line: String, val label: String, val local: Boolean,
-    val position: Long, val by: String,
+    val position: Long, val by: String, val specs: String,
 ) {
     fun restore(details: Film): Choice? {
         if (details.key != film.key) return null
@@ -50,11 +51,11 @@ internal class ViewingPlan(private val now: () -> Long) {
 
     private fun RequestItem.matches(choice: Choice) = film.key == choice.film.key && label == choice.episode.label
 
-    fun add(choice: Choice, local: Boolean, position: Long, by: String) {
+    fun add(choice: Choice, local: Boolean, position: Long, by: String, specs: String = choice.advertised().label) {
         requireRemote(items.size < 50, "待播列表已满")
         requireRemote(items.none { it.matches(choice) }, "已在待播列表")
         items = items + RequestItem(++nextId, choice.film.copy(lines = emptyList(), summary = "", backdrop = ""),
-            choice.track.name, choice.episode.label, local, position, by)
+            choice.track.name, choice.episode.label, local, position, by, if (local) "离线" else specs)
     }
     fun get(id: Int) = items.firstOrNull { it.id == id } ?: throw RemoteError("待播列表已更新")
     fun remove(id: Int) { items = items - get(id) }

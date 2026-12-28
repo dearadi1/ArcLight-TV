@@ -31,8 +31,10 @@ class SearchLimitTest {
         val first = SearchState("长风", rows(1..2), expected = 2, page = 2)
             .append(ResponsePage(site, rows(1..2)), 2)
         assertTrue(first.running)
+        assertSame(first.results, first.append(ResponsePage(site, rows(1..2)), 2).results)
         assertFalse(first.exhausted)
         val final = first.append(ResponsePage(site, emptyList(), failed = true), 2)
+        assertSame(first.results, final.results)
         assertTrue(final.exhausted)
         assertEquals(1, final.failed)
     }

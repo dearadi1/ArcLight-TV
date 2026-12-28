@@ -77,7 +77,8 @@ internal fun PlaybackOptions(
     val choices = remember(tracks) {
         listOf(PlayerPane.AUDIO, PlayerPane.SUBTITLES, PlayerPane.QUALITY).associateWith { tracks.optionsFor(it.type) }
     }
-    val videoAuto = c.player.trackSelectionParameters.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO }
+    val parameters = c.player.trackSelectionParameters
+    val videoAuto = !parameters.forceHighestSupportedBitrate && parameters.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO }
     val skip = c.skipOptions
     val options = buildList {
         fun child(item: PlayerPane, note: String) {
@@ -238,12 +239,13 @@ internal fun PlaybackOptions(
 @Composable
 private fun PlaybackStats(c: Playback) {
     val details = listOf(
-        "片源" to when {
+        "播放方式" to when {
             c.saved?.completed == true -> "离线下载"
             c.saved != null -> "边下边播"
-            else -> c.choice.film.siteName
+            else -> "在线"
         },
-        "线路" to (c.saved?.meta?.line ?: c.choice.track.name),
+        "字幕" to c.playingSubtitles.removePrefix("字幕").trim(),
+        "音轨" to c.selectedInfo.audioName.removePrefix("音轨 "),
         "画面" to c.size.ifBlank { "—" },
         "播放速度" to speedName(c.speed),
         "已缓冲" to duration(c.buffered - c.progress),

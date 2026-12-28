@@ -69,6 +69,15 @@ class DownloadPlaybackTest {
         assertSame(base, listOf(base).playbackCopy(meta.choice(url.toString())))
     }
 
+    @Test fun browsingOnlyChangesWhenTheCopyOrAvailabilityChanges() {
+        assertTrue(current.sameAvailability(current.copy(bytes = 3200L, percent = 62f, speed = 480L)))
+        assertFalse(current.sameAvailability(base))
+        assertFalse(current.sameAvailability(current.copy(state = Download.STATE_COMPLETED)))
+        assertFalse(current.sameAvailability(current.copy(damaged = true)))
+        assertFalse(current.sameAvailability(current.copy(startedAt = current.startedAt + 1)))
+        assertFalse(current.sameAvailability(current.copy(reason = STOP_PLAYBACK)))
+    }
+
     @Test fun nonContiguousBytesBlockAtTheGapWithoutLockingOrSkipping() {
         write(url, 0, "0123", 12)
         write(url, 8, "89ab", 12)

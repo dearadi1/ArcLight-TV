@@ -117,10 +117,10 @@ private fun NowPlaying(c: Playback, modifier: Modifier) {
             val source = when {
                 local?.completed == true -> "离线"
                 local != null -> local.status.replace("下载中", "边下边播")
-                else -> film.siteName
+                else -> ""
             }
-            val meta = listOf(choice.episode.label, source, local?.meta?.line ?: choice.track.name)
-            Label(meta.filter { it.isNotBlank() }.distinct().joinToString("   ·   "), 14, Secondary, true)
+            val meta = listOf(choice.episode.label, source, c.playingLabel)
+            Label(meta.filter { it.isNotBlank() }.distinct().joinToString("   ·   "), 14, Secondary, true, lines = 2)
         }
         val height = c.player.videoSize.height
         if (c.size.isNotEmpty() && height >= 720) {

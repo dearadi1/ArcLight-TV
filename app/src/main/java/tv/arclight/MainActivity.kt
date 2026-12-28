@@ -120,7 +120,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
     RemoteInput()
     val config by vm.sources.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
-    val downloads by vm.offline.entries.collectAsStateWithLifecycle()
+    val downloads by vm.offline.browsing.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var asked by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -250,7 +250,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                                                     Page.SEARCH -> Search(vm, settings)
                                                     Page.SITES -> Sources(vm, settings)
                                                     Page.LIBRARY -> Collection(vm, library)
-                                                    Page.SAVED -> Downloads(vm, downloads)
+                                                    Page.SAVED -> Downloads(vm, vm.offline.entries.collectAsStateWithLifecycle().value)
                                                     else -> Unit
                                                 }
                                             }
@@ -287,6 +287,8 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                 CardMenuOverlay(cards)
             }
             if (intro != null) LaunchArtwork(intro, settings != null, Modifier.matchParentSize())
+            ReleaseReminder(vm, blocked = intro != null || vm.busy || confirmExit || closing || cards.showing ||
+                vm.remote.panel || vm.showingQueue || vm.queueVersions.isNotEmpty() || vm.preview != null || vm.siteExport != null)
             RemotePanel(vm.remote)
             if (vm.showingQueue) QueueSheet(vm) { vm.showingQueue = false }
             if (vm.queueVersions.isNotEmpty()) QueueVersionSheet(vm)

@@ -4,8 +4,11 @@ import org.json.JSONObject
 import java.text.Normalizer
 
 data class Episode(val label: String, val url: String) {
-    val number: Int? get() = episodeNumber.matchEntire(normalize(label))?.groupValues?.get(1)?.toIntOrNull()
-    val isFeature: Boolean get() = normalize(label) in featureLabels
+    internal val normalizedLabel by lazy(LazyThreadSafetyMode.PUBLICATION) { normalize(label) }
+    val number: Int? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        episodeNumber.matchEntire(normalizedLabel)?.groupValues?.get(1)?.toIntOrNull()
+    }
+    val isFeature: Boolean get() = normalizedLabel in featureLabels
     override fun toString() = "Episode($label)"
 }
 
@@ -42,8 +45,11 @@ data class Film(
     val doubanId: String = "",
     val backdrop: String = "",
     val sourceMarks: SourceMarks = SourceMarks(),
+    val resolution: String = "",
+    val subtitle: String = "",
 ) {
-    val key: String get() = "${siteKey.length}:$siteKey$vodId"
+    val key: String = "${siteKey.length}:$siteKey$vodId"
+    internal val normalizedTitle by lazy(LazyThreadSafetyMode.PUBLICATION) { normalize(title) }
     val kind: String get() {
         val info = title + category + note
         return when {
@@ -63,7 +69,7 @@ data class Film(
 data class Choice(val film: Film, val line: Int, val index: Int) {
     val track get() = film.lines[line]
     val episode get() = track.episodes[index]
-    val caption get() = listOf(film.siteName, track.name, episode.label).joinToString("  ·  ")
+    val caption get() = "${episode.label} · ${advertised().label}"
 }
 
 object Catalog {
@@ -97,6 +103,8 @@ object Catalog {
                     season = season, language = clean(item.textOrEmpty("vod_lang")).take(40),
                     backdrop = backdrop,
                     sourceMarks = SourceMarks.read(item),
+                    resolution = item.textOrEmpty("vod_resolution").ifBlank { item.textOrEmpty("vod_quality") }.take(80),
+                    subtitle = item.textOrEmpty("vod_subtitle").take(100),
                     doubanId = item.textOrEmpty("vod_douban_id").takeIf(::validSubjectId).orEmpty()))
             }
         }.distinctBy { it.key }
@@ -129,7 +137,7 @@ object Catalog {
 object Matching {
     fun sameVersion(base: Film, candidate: Film): Boolean {
         if (base.key == candidate.key) return true
-        return normalize(base.title) == normalize(candidate.title) &&
+        return base.normalizedTitle == candidate.normalizedTitle &&
             base.year.isNotEmpty() && base.year == candidate.year &&
             base.kind == candidate.kind && base.kind == "正片" &&
             base.season == candidate.season && base.edition == candidate.edition &&
@@ -141,15 +149,14 @@ object Matching {
         val base = current.episode
         if (!sameVersion(current.film, film)) return null
         val number = base.number
-        val matches = line.episodes.indices.filter { i ->
+        return line.episodes.indices.singleOrNull { i ->
             val other = line.episodes[i]
             when {
                 number != null -> other.number == number
-                current.film.key == film.key && normalize(base.label) == normalize(other.label) -> true
+                current.film.key == film.key && base.normalizedLabel == other.normalizedLabel -> true
                 else -> !film.series && base.isFeature && other.isFeature && line.episodes.size == 1
             }
         }
-        return matches.singleOrNull()
     }
 
     fun candidates(current: Choice, others: List<Film>, tried: Set<String>): List<Choice> =

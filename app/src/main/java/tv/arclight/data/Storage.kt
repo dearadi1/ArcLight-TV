@@ -17,6 +17,8 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
@@ -35,6 +37,9 @@ private val remote = booleanPreferencesKey("phone_remote")
 private val background = stringPreferencesKey("wallpaper")
 private val picture = stringPreferencesKey("wallpaper_image")
 private val gallery = stringPreferencesKey("wallpaper_gallery")
+private val videoHeight = intPreferencesKey("preferred_video_height")
+private val audioLanguage = stringPreferencesKey("preferred_audio")
+private val subtitleLanguage = stringPreferencesKey("preferred_text")
 private val threads = intPreferencesKey("episode_threads")
 private val parallel = intPreferencesKey("parallel_episodes")
 private val cleanup = booleanPreferencesKey("remove_watched_on_exit")
@@ -48,16 +53,30 @@ private fun Preferences.photos() = (this[gallery] ?: this[picture]).orEmpty().li
 
 class SiteStore(context: Context, scope: CoroutineScope, defaults: Settings = Settings()) {
     private val store = context.config
+    private var parsedText: String? = null
+    private var parsedSites = Settings()
+
+    // 只有片源配置改变时才重新解析。调节播放偏好和下载并发不必再次解码整份配置。
+    private fun sites(raw: String?): Settings {
+        if (raw != parsedText) {
+            parsedSites = SiteParser.saved(raw)
+            parsedText = raw
+        }
+        return parsedSites
+    }
+
     val state = store.data.map { prefs ->
-        SiteParser.saved(prefs[current], prefs.contains(backup), prefs[switch] ?: true)
-            .copy(reducedMotion = prefs[motion] ?: defaults.reducedMotion, phoneRemote = prefs[remote] ?: false,
-                wallpaper = Wallpaper.restore(prefs[background]),
-                wallpaperFile = prefs[picture].orEmpty(),
-                wallpaperFiles = prefs.photos(),
-                removeWatchedOnExit = prefs[cleanup] ?: true,
-                downloadEpisodes = prefs[parallel]?.takeIf { it in episodeOptions } ?: defaults.downloadEpisodes,
-                downloadThreads = prefs[threads]?.takeIf { it in threadOptions } ?: defaults.downloadThreads)
-    }.catch { e -> if (e is IOException) emit(defaults) else throw e }
+        sites(prefs[current]).copy(
+            canUndo = prefs.contains(backup), automatic = prefs[switch] ?: true,
+            reducedMotion = prefs[motion] ?: defaults.reducedMotion, phoneRemote = prefs[remote] ?: false,
+            tracks = TrackPreferences.restore(prefs[videoHeight], prefs[audioLanguage], prefs[subtitleLanguage]),
+            wallpaper = Wallpaper.restore(prefs[background]),
+            wallpaperFile = prefs[picture].orEmpty(),
+            wallpaperFiles = prefs.photos(),
+            removeWatchedOnExit = prefs[cleanup] ?: true,
+            downloadEpisodes = prefs[parallel]?.takeIf { it in episodeOptions } ?: defaults.downloadEpisodes,
+            downloadThreads = prefs[threads]?.takeIf { it in threadOptions } ?: defaults.downloadThreads)
+    }.flowOn(Dispatchers.Default).catch { e -> if (e is IOException) emit(defaults) else throw e }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     suspend fun replace(preview: Preview, allowPlain: Boolean) {
@@ -79,6 +98,14 @@ class SiteStore(context: Context, scope: CoroutineScope, defaults: Settings = Se
             it[current] = old.copy(sites = old.sites.map { site ->
                 if (site.key == key) site.copy(enabled = !site.enabled) else site
             }).serialize()
+        }
+    }
+
+    suspend fun tracks(value: TrackPreferences) {
+        store.edit {
+            it[videoHeight] = value.height
+            it[audioLanguage] = value.audio
+            it[subtitleLanguage] = value.text
         }
     }
 
@@ -146,8 +173,15 @@ data class Bookmark(
         doubanId = if (siteKey.isEmpty()) vodId else "")
     fun isFinished() = duration > 0 && position > 0 && position >= duration - 3_000
     fun canResume() = position > 0 && !isFinished()
-    fun positionFor(choice: Choice): Long =
-        if (choice.film.key == key && choice.episode.label == label && canResume()) position else 0L
+    fun positionFor(choice: Choice, matchedLine: Boolean = false): Long {
+        if (choice.film.key != key || !canResume()) return 0L
+        if (choice.episode.label == label) return position
+        if (!matchedLine) return 0L
+        // 偏好可能选中用另一种写法标记同一集的线路。只继承可唯一对应的原集进度。
+        val original = restore(choice.film)
+        if (original.episode.label != label || original.line == choice.line) return 0L
+        return if (Matching.episodeIndex(original, choice.film, choice.track) == choice.index) position else 0L
+    }
 
     fun restore(detail: Film): Choice {
         val index = detail.lines.indexOfFirst { it.name == line && it.episodes.any { episode -> episode.label == label } }

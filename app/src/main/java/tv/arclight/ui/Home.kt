@@ -50,7 +50,7 @@ private data class Pick(
     val title get() = subject?.title ?: mark?.title.orEmpty()
     val resume get() = mark?.canResume() == true
     val description get() = mark?.let {
-        listOfNotNull(it.year.takeIf(String::isNotBlank), it.siteName, it.label.takeIf(String::isNotBlank),
+        listOfNotNull(it.year.takeIf(String::isNotBlank), it.label.takeIf(String::isNotBlank),
             when { resume -> "看到 ${duration(it.position)}"; it.isFinished() -> "已看完"; else -> null },
             if (offline?.completed == true) "已下载" else null).joinToString("   ·   ")
     }.orEmpty()
@@ -93,11 +93,11 @@ fun Home(vm: Theater, settings: Settings, library: List<Bookmark>, downloads: Li
     val pool = vm.dailyPool
     val day = vm.homeDate
     val dailyReady = vm.dailyReady
-    // Speed and progress must not invalidate every shelf while an episode downloads.
-    val availability = downloads.map { Triple(it.request, it.state, it.playable) }
-    val local = remember(availability) { downloads.filter { it.completed || it.canPause } }
+    val local = remember(downloads) { downloads.filter { it.completed || it.canPause } }
+    // 先按片名缩小范围，年份、版本、线路与剧集仍由同一套离线匹配规则确认。
+    val byTitle = remember(local) { local.groupBy { it.meta.normalizedTitle } }
     val shelves = remember(library, local, settings, rows, snapshotReady, pool, day, dailyReady) {
-        fun saved(row: Bookmark) = local.playbackCopy(row)
+        fun saved(row: Bookmark) = if (byTitle.isEmpty()) null else byTitle[normalize(row.title)]?.playbackCopy(row)
         val sites = settings.active.map { it.key }.toSet()
         fun bookshelf(marks: List<Bookmark>, label: String) = marks.take(24).map { m ->
             Pick("$label${m.key}", subject = m.chartSubject(), mark = m, offline = saved(m), watchable = m.siteKey in sites)

@@ -3,7 +3,8 @@ package tv.arclight.data
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -14,8 +15,7 @@ data class LookupResult(
     val failed: Int = 0,
 )
 
-/** A click resolves a detail page, never starts playback. The list and detail responses
- * must both match. The first verified result cancels all other calls, including year lookup. */
+/** 自动选择只接受列表和详情都精确匹配的正片，未确认的条目留给用户手选。 */
 class SubjectLookup(
     private val search: (String) -> Flow<ResponsePage>,
     private val year: suspend (Subject) -> Subject,
@@ -32,12 +32,14 @@ class SubjectLookup(
             ?.takeIf { it.lines.isNotEmpty() && subject.identity(it) == Identity.EXACT }
     }
 
-    suspend fun resolve(entry: Subject, preview: Film?): LookupResult {
+    suspend fun resolve(entry: Subject, preview: Film?) =
+        resolve(entry, preview) { candidates -> candidates.firstOrNull() }
+
+    suspend fun resolve(
+        entry: Subject, preview: Film?,
+        select: suspend (Flow<Film>) -> Film?,
+    ): LookupResult {
         var subject = entry
-        if (preview != null && entry.identity(preview) == Identity.EXACT) {
-            subject = entry.copy(year = entry.year.ifBlank { preview.year })
-            checked(subject, preview)?.let { return LookupResult(it) }
-        }
 
         val updates = channelFlow {
             if (subject.year.isBlank()) launch {
@@ -51,32 +53,41 @@ class SubjectLookup(
         var failed = 0
         val matches = linkedMapOf<String, Film>()
         val tried = hashSetOf<String>()
-        val selected = withTimeoutOrNull(10_000) {
-            updates.mapNotNull { update ->
-                when (update) {
-                    is Update.Year -> subject = update.value
+        val verified = flow {
+            if (preview != null && entry.identity(preview) == Identity.EXACT) {
+                subject = entry.copy(year = entry.year.ifBlank { preview.year })
+                checked(subject, preview)?.let {
+                    tried.add(it.key)
+                    emit(it)
+                }
+            }
+            updates.collect { update ->
+                val rows = when (update) {
+                    is Update.Year -> {
+                        subject = update.value
+                        // 只有年份补全时才需重新核对早先返回的候选。
+                        matches.values
+                    }
                     is Update.Page -> {
                         received++
                         if (update.value.failed) failed++
-                        for (film in update.value.films) {
-                            val identity = subject.identity(film)
-                            if (identity == Identity.OTHER) continue
-                            if (matches.size < MAX_SEARCH_RESULTS) matches.putIfAbsent(film.key, film)
-                            else if (identity == Identity.EXACT && tried.add(film.key)) {
-                                // A full manual list must not prevent an exact match from a later source.
-                                checked(subject, film)?.let { return@mapNotNull it }
-                            }
-                        }
+                        update.value.films
                     }
                 }
-                for ((key, film) in matches) {
-                    if (key in tried || subject.identity(film) != Identity.EXACT) continue
-                    tried.add(key)
-                    checked(subject, film)?.let { return@mapNotNull it }
+                for (film in rows) {
+                    val identity = subject.identity(film)
+                    if (identity == Identity.OTHER) continue
+                    if (update is Update.Page && matches.size < MAX_SEARCH_RESULTS) matches.putIfAbsent(film.key, film)
+                    // 手选列表满额后，仍需检查后来返回的精确候选。
+                    if (identity == Identity.EXACT && tried.add(film.key)) checked(subject, film)?.let { emit(it) }
                 }
-                null
-            }.firstOrNull()
+            }
         }
+        // 若最后一刻才有精确候选，整体超时时仍可使用已核验的正片。
+        var fallback: Film? = null
+        val selected = withTimeoutOrNull(10_000) {
+            select(verified.onEach { if (fallback == null) fallback = it })
+        } ?: fallback
         return LookupResult(selected, matches.values.filter {
             it.key !in tried && subject.identity(it) == Identity.POSSIBLE
         }, received, failed)

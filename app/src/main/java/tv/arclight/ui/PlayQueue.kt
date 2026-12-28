@@ -274,8 +274,7 @@ private fun QueueEntry(
 ) {
     val next = heading != null
     val title = "${item.film.title} ${item.label}"
-    val source = if (item.local) "离线" else item.film.siteName
-    val meta = listOf(item.label, if (count > 1) "$count 集待播" else source, item.by.takeUnless { it == "本机" })
+    val meta = listOf(item.label, if (count > 1) "$count 集待播" else item.specs, item.by.takeUnless { it == "本机" })
         .filterNotNull().filter(String::isNotBlank).joinToString("  ·  ")
     val menu = LocalCardMenu.current
     val (card, more) = remember { FocusRequester.createRefs() }
@@ -343,7 +342,8 @@ internal fun QueueVersionSheet(vm: Theater) {
                     reflective = true, zoom = 1.02f, click = { close(); vm.addToQueue(film) }) {
                     Column(Modifier.padding(13.dp)) {
                         Label(film.title, 16, bold = true)
-                        Label(listOf(film.siteName, film.description).filter(String::isNotBlank)
+                        val specs = remember(film, vm.settings.tracks) { vm.listingInfo(film).label }
+                        Label(listOf(film.description, specs).filter(String::isNotBlank)
                             .joinToString("  ·  "), 13, Secondary, lines = 2)
                     }
                 }
