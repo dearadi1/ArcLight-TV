@@ -12,6 +12,7 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -29,6 +30,7 @@ internal class DetailPreview(
     private val saved: SavedItem?,
     private val localOnly: Boolean,
     private val position: Long,
+    private val reportTracks: (Tracks) -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val settings = app.sources.state.value
@@ -43,6 +45,10 @@ internal class DetailPreview(
         private set
 
     private val listener = object : Player.Listener {
+        override fun onTracksChanged(tracks: Tracks) {
+            if (!finished && tracks.groups.isNotEmpty()) reportTracks(tracks)
+        }
+
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width > 0 && videoSize.height > 0) {
                 ratio?.invoke(videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)

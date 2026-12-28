@@ -59,15 +59,15 @@ internal suspend fun Pick.resolve(vm: Theater, personal: Boolean): Selection {
         }
     }
     val details = if (subject != null) {
-        val match = vm.lookup.resolve(subject, vm.artworkFor(subject))
+        val match = vm.resolveSubject(subject)
         match.selected ?: throw VersionChoices(subject.title, match.choices)
     } else vm.app.network.details(film)
     val saved = if (personal) vm.app.library.get(details.key) else null
     // Some sources only supply artwork on the search card or saved bookmark.
     val poster = film.poster.takeIf { film.key == details.key && it.isNotEmpty() } ?: saved?.poster.orEmpty()
     val edition = if (details.poster.isBlank() && poster.isNotEmpty()) details.copy(poster = poster) else details
-    val choice = saved?.restore(edition) ?: Choice(edition, 0, 0)
-    return Selection(choice, saved?.positionFor(choice) ?: 0L, false)
+    val choice = vm.preferredChoice(edition, saved)
+    return Selection(choice, saved?.positionFor(choice, matchedLine = vm.settings.tracks.matchesSources) ?: 0L, false)
 }
 
 /** IDs belong to one browser and one permission level. Neither provider keys, play URLs,
@@ -119,7 +119,7 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
         val art = pick.subject?.let(vm::artworkFor) ?: f
         val canFindPoster = pick.subject != null && vm.settings.active.any { it.api.isHttps && it.quickSearch && it.searchable }
         return json("key" to ref(pick), "title" to f.title.display(), "year" to f.year.display(),
-            "category" to f.category.display(), "source" to f.siteName.display(),
+            "category" to f.category.display(), "specs" to (if (pick.subject == null && f.siteKey.isNotBlank()) vm.listingInfo(f).label.display() else ""),
             "note" to f.note.display(), "score" to pick.subject?.score.orEmpty(),
             "image" to (canFindPoster || art.poster.isNotEmpty() || art.backdrop.isNotEmpty()),
             "favorite" to (peer.manager && favorite(pick) != null),
@@ -237,7 +237,11 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
             openedTime = now
             return json("title" to film.title.display(), "summary" to film.summary.display(), "position" to offset,
                 "meta" to film.description.display(), "actors" to film.actors.display(),
-                "lines" to film.lines.array { it.name.display() }, "line" to line, "episode" to episode,
+                "lines" to film.lines.indices.array { index ->
+                    val sameEpisode = Matching.episodeIndex(choice, film, film.lines[index])
+                    val alternative = if (index == line) choice else Choice(film, index, sameEpisode ?: 0)
+                    "线路 ${index + 1} · ${vm.inspector.known(alternative).label}".display()
+                }, "line" to line, "episode" to episode,
                 "episodes" to track.episodes.array { it.label.display() })
         }
         selected(Selection(choice, offset, initial.local))

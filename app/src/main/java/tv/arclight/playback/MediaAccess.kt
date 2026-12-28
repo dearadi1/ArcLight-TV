@@ -26,9 +26,10 @@ fun Choice.mediaItem(): MediaItem {
         .setMediaMetadata(MediaMetadata.Builder().setTitle(film.title).setSubtitle(caption).build()).build()
 }
 
-fun ArcLightApp.online(siteKey: String): OkHttpDataSource.Factory {
+fun ArcLightApp.online(siteKey: String, probe: Boolean = false): OkHttpDataSource.Factory {
     val site = sources.state.value?.active?.find { it.key == siteKey }
-    return OkHttpDataSource.Factory(network.client(site)).setUserAgent("ArcLight/${tv.arclight.BuildConfig.VERSION_NAME} AndroidTV")
+    val client = network.client(site)
+    return OkHttpDataSource.Factory(if (probe) client.forProbe() else client).setUserAgent("ArcLight/${tv.arclight.BuildConfig.VERSION_NAME} AndroidTV")
 }
 
 private object PreviewLoads : DefaultLoadErrorHandlingPolicy(0) {

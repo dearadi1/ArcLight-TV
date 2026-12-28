@@ -15,6 +15,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -64,10 +66,17 @@ data class SearchState(
     val full get() = results.size >= MAX_SEARCH_RESULTS
     val running get() = !full && complete < expected
 
+    private fun merge(incoming: List<Film>): List<Film> {
+        if (incoming.isEmpty()) return results
+        val seen = results.mapTo(hashSetOf()) { it.key }
+        val additions = incoming.asSequence().filter { seen.add(it.key) }
+            .take(MAX_SEARCH_RESULTS - results.size).toList()
+        return if (additions.isEmpty()) results else results + additions
+    }
+
     internal fun append(response: ResponsePage, initialSize: Int): SearchState {
         if (full) return this
-        val merged = (results.asSequence() + response.films.asSequence()).distinctBy { it.key }
-            .take(MAX_SEARCH_RESULTS).toList()
+        val merged = merge(response.films)
         val done = complete + 1
         return copy(results = merged, complete = done,
             failed = failed + if (response.failed) 1 else 0,
@@ -78,8 +87,12 @@ data class SearchState(
 class Theater(application: Application) : AndroidViewModel(application) {
     val app = application as ArcLightApp
     val sources = app.sources.state
+    internal val releases by lazy {
+        ReleaseCheck(BuildConfig.VERSION_NAME, android.os.SystemClock::elapsedRealtime, app.network::latestRelease)
+    }
     val settings get() = sources.value ?: Settings()
     internal var detailPreview: DetailPreview? = null
+    internal val inspector by lazy { tv.arclight.playback.TrackInspector(app) }
     val library = app.library.all().onStart { app.library.trimHistory() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val offline = app.offline
@@ -380,6 +393,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
         clearSearch()
     }
 
+    fun setTracks(value: TrackPreferences) = operation("播放偏好未保存") { app.sources.tracks(value) }
     fun autoSwitch(value: Boolean) = operation("设置未保存") { app.sources.automatic(value) }
     fun reduceMotion(value: Boolean) = operation("设置未保存") { app.sources.reducedMotion(value) }
     // A quick tab change cancels the current page's lookups, never a confirmed choice.
@@ -483,17 +497,46 @@ class Theater(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var matchedDetail: Choice? = null
+
+    internal fun detailPosition(choice: Choice, mark: Bookmark?) =
+        mark?.positionFor(choice, matchedLine = matchedDetail === choice) ?: 0L
+
     private suspend fun showDetail(full: Film, resume: Boolean = false) {
         val mark = app.library.get(full.key)
-        val selection = mark?.restore(full) ?: Choice(full, 0, 0)
+        val selection = preferredChoice(full, mark)
         if (page != Page.DETAIL && page != Page.PLAYER) beforeDetail = page
         downloadDetail = false
         detail = selection
+        matchedDetail = selection.takeIf { mark != null && it.episode.label != mark.label && settings.tracks.matchesSources }
         page = Page.DETAIL
         if (resume) startPlayback(selection, preferLocal = true)
     }
 
-    internal val lookup = SubjectLookup(
+    internal fun listingInfo(film: Film) = film.listingInfo(settings.tracks, inspector::known)
+
+    internal suspend fun preferredChoice(film: Film, mark: Bookmark?): Choice {
+        val original = mark?.restore(film) ?: Choice(film, 0, 0)
+        val preferences = settings.tracks
+        if (!preferences.matchesSources || film.lines.size == 1 || offline.entries.value.playbackCopy(original) != null)
+            return original
+        return original.sameEpisodeOptions().asFlow()
+            .preferredSource(preferences, inspector::known, inspector::inspect) ?: original
+    }
+
+    internal suspend fun resolveSubject(subject: Subject): LookupResult {
+        val preferences = settings.tracks
+        val preview = artworkFor(subject)
+        if (!preferences.matchesSources) return lookup.resolve(subject, preview)
+        return lookup.resolve(subject, preview) { films ->
+            films.transform { film ->
+                val first = Choice(film, 0, 0)
+                for (option in first.sameEpisodeOptions()) emit(option)
+            }.preferredSource(preferences, inspector::known, inspector::inspect)?.film
+        }
+    }
+
+    private val lookup = SubjectLookup(
         search = { app.network.search(it) },
         year = { app.years.resolve(it, online) },
         details = { app.network.details(it) }
@@ -505,7 +548,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
             return
         }
         operation("未找到可用正片，请在搜索中选择其他版本") {
-            val result = lookup.resolve(subject, artworkFor(subject))
+            val result = resolveSubject(subject)
             if (result.selected != null) {
                 showDetail(result.selected)
             } else {
@@ -519,7 +562,10 @@ class Theater(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun select(choice: Choice) { detail = choice }
+    fun select(choice: Choice) {
+        if (choice !== matchedDetail) matchedDetail = null
+        detail = choice
+    }
 
     fun play(choice: Choice, preferLocal: Boolean = true) = operation("无法打开播放内容") {
         startPlayback(choice, preferLocal)
@@ -529,7 +575,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
         val copy = if (preferLocal) offline.snapshot().playbackCopy(choice) else null
         if (copy != null && !copy.playable) return notify(WAIT_FOR_DOWNLOAD)
         if (downloadDetail && copy == null) return notify("本地缓存已变更，请重新选集")
-        val pos = library.value.firstOrNull { it.key == choice.film.key }?.positionFor(choice) ?: 0L
+        val pos = detailPosition(choice, library.value.firstOrNull { it.key == choice.film.key })
         val intent = Viewing(choice, pos, copy, downloadsOnly = downloadDetail)
         if (page == Page.DETAIL && copy == null) intent.previewBuffer = detailPreview?.handoff(choice, pos)
         show(intent)

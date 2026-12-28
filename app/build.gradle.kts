@@ -60,7 +60,7 @@ dependencies {
 
     val media3 = "1.11.1"
     listOf("exoplayer", "exoplayer-hls", "exoplayer-dash", "datasource", "datasource-okhttp",
-        "database", "ui", "ui-compose", "session").forEach {
+        "database", "ui", "ui-compose", "session", "inspector").forEach {
         implementation("androidx.media3:media3-$it:$media3")
     }
     implementation("com.squareup.okhttp3:okhttp:5.5.1")

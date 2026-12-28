@@ -315,7 +315,7 @@ function drawControls() {
     const theme = m?.wall in walls && m.wall !== 'device' ? m.wall : 'cinema'
     const cover = p ? `<div class="ar-cover">${picture(p)}
         <span class="ar-onair"></span><h2 class="cut">${esc(p.title)}</h2>
-        <span class="ar-light cut">${join(p.episode,p.source,p.line)}</span><div id="favorite"></div></div>
+        <span class="ar-light" id="playingSpecs"></span><div id="favorite"></div></div>
         <p class="ar-desc ar-danger" id="failure" hidden></p>` :
         `<div class="ar-cover" style="background-image:url('/theme/${theme}')">
         <span class="ar-onair">${icon('home',15)}已连接</span><h2 class="cut">${esc(state.page || '弧光首页')}</h2>
@@ -382,6 +382,7 @@ function slider(input, value, max) {
 }
 function refreshPlayer(p) {
     unchanged($('.ar-onair'), (p.playing ? wave : icon(p.failure ? 'off' : 'pause',13)) + status(p))
+    unchanged($('#playingSpecs'), join(p.episode,p.specs))
     unchanged($('#transport'), pauseButton(p,true))
     unchanged($('#favorite'), favoriteButton(p))
     $('#failure').hidden = !p.failure
@@ -423,7 +424,7 @@ function remaining(seconds) {
     return seconds < 0 ? '本集结束' : seconds > 0 ? '剩 ' + Math.ceil(seconds / 60) + ' 分钟' : '未开启'
 }
 function diagnostics(p) {
-    return [['播放状态',status(p)],['清晰度',p.size || '等待画面'],['当前片源',p.source],['播放线路',p.line],
+    return [['播放状态',status(p)],['清晰度',p.size || '等待画面'],['字幕',p.subtitle],['音轨',p.audio],
         ['已缓冲',Math.floor(Math.max(0,p.buffered - p.position)/1000) + ' 秒'],['正在等待',p.waiting + ' 秒'],
         ['累计卡顿',`${p.stalls} 次 · ${p.seconds} 秒`],['换源次数',p.changes + ' 次']]
         .map(([name,value]) => `<div class="metric"><dt>${name}</dt><dd>${esc(value || '—')}</dd></div>`).join('')
@@ -450,7 +451,7 @@ function renderRow(item) {
     if (items.size > 1500) items.delete(items.keys().next().value)
     const info = item.episode ? join(item.episode,item.position ? '看到 ' + clock(item.position) : item.duration ? '已看完' : '') :
         join(item.year,item.category,item.score ? item.score + ' 分' : '')
-    const meta = [info,join(item.source,item.note)].filter(Boolean).map(line => `<span class="cut">${line}</span>`).join('')
+    const meta = [info,join(item.specs,item.note)].filter(Boolean).map(line => `<span class="cut">${line}</span>`).join('')
     const main = thumb(item) + `<span class="ar-flex"><span class="ar-name">${esc(item.title)}</span><span class="ar-meta">${meta}</span></span>`
     if (editing && tab === 2) {
         const checked = selected.has(key)
@@ -549,7 +550,7 @@ async function choose(op, key, options = {}) {
     }
     if (currentSheet !== sheetSerial || currentPage !== pageSerial) return
     if (data.choices) {
-        show('versions','请选择版本',desc('找到多个版本，请按年份和片源选择。') + data.choices.map(renderRow).join('') + favoriteButton(item))
+        show('versions','请选择版本',desc('找到多个版本，请按年份和播放规格选择。') + data.choices.map(renderRow).join('') + favoriteButton(item))
     } else if (data.search) {
         show('manual','未匹配到可播放版本',desc(data.search) + favoriteButton(item) + foot('manual','按片名搜索'))
         selection = { search:data.search }
@@ -561,7 +562,7 @@ async function choose(op, key, options = {}) {
 function showDetail() {
     const { item, data } = selection
     const lines = data.lines.length > 1 ? title('播放线路') +
-        picks(data.lines.map((name,i) => plain('line:' + i, name, '', on(i === data.line))).join(''),'lines') : ''
+        picks(data.lines.map((name,i) => plain('line:' + i, name, '', on(i === data.line))).join(''),'lines') : desc(data.lines[0])
     const episodes = data.episodes.length > 1 ? title(`选集 · 共 ${data.episodes.length} 集`) +
         picks(data.episodes.map((name,i) => plain('pick:' + i,name,'',on(i === data.episode))).join('')) : ''
     const favorite = state.manager ? favoriteButton(item) : ''
@@ -582,7 +583,7 @@ async function openQueue() {
         <summary>${summary}</summary>${body}</details>`
     const row = (item,i) =>
         `<div class="ar-item"><span class="ar-light">${i + 1}</span><div class="ar-flex"><div class="ar-name">${esc(item.title)}</div>
-        <div class="ar-meta">${join(item.episode,item.by)}</div></div>${state.manager ?
+        <div class="ar-meta">${join(item.episode,item.specs,item.by)}</div></div>${state.manager ?
             (i > 0 ? small('first:' + item.id,'置顶 ' + item.title,'first') : '') +
             small('dequeue:' + item.id,'移除 ' + item.title,'close') + small('playItem:' + item.id,'立即播放 ' + item.title,'play') : ''}</div>`
     const groups = new Map()

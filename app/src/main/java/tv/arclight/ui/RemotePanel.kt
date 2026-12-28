@@ -99,7 +99,11 @@ internal fun pairingImage(url: String, pixelsWide: Int = 380): Bitmap {
 
 @Composable
 private fun PairingImage(hub: RemoteHub, size: Dp, description: String) {
-    val link = hub.address + "/#" + hub.ticket
+    LinkCode(hub.address + "/#" + hub.ticket, size, description)
+}
+
+@Composable
+internal fun LinkCode(link: String, size: Dp, description: String) {
     // Let ZXing round each module to whole screen pixels, especially on lower-resolution TVs.
     val width = with(LocalDensity.current) { size.roundToPx().coerceIn(1, 768) }
     key(link, width) {

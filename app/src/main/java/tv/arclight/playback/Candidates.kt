@@ -11,7 +11,7 @@ import tv.arclight.data.*
 fun Theater.alternatives(base: Choice, auto: Boolean): Flow<Film> = channelFlow {
     val mode = if (auto) SearchMode.FALLBACK else SearchMode.MANUAL
     val sites = settings.searchSites(mode).filterNot { it.key == base.film.siteKey }
-    val sameTitle = { film: Film -> normalize(film.title) == normalize(base.film.title) }
+    val sameTitle = { film: Film -> film.normalizedTitle == base.film.normalizedTitle }
     val seen = mutableSetOf<String>()
     fun consider(row: Film) {
         if (!sameTitle(row) || sites.none { it.key == row.siteKey } || !seen.add(row.key)) return

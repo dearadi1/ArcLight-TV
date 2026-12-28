@@ -20,6 +20,8 @@ import androidx.media3.exoplayer.scheduler.Requirements
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -50,6 +52,10 @@ data class SavedItem(
         state == Download.STATE_STOPPED && reason == STOP_PLAYBACK)
     val streaming get() = canPause && readyForPlayback(percent, bytes)
     val playable get() = completed || streaming
+    internal fun sameAvailability(other: SavedItem) =
+        state == other.state && reason == other.reason && damaged == other.damaged && playable == other.playable &&
+            startedAt == other.startedAt && request == other.request
+
     val canResume get() = state == Download.STATE_STOPPED && reason != STOP_PLAYBACK || state == Download.STATE_FAILED
     val busy get() = state == Download.STATE_REMOVING || state == Download.STATE_RESTARTING
     val status get() = when (state) {
@@ -90,6 +96,10 @@ class OfflineStore(private val app: ArcLightApp) {
     private val finished = app.getSharedPreferences("offline_finished", Context.MODE_PRIVATE)
     private val _entries = MutableStateFlow<List<SavedItem>>(emptyList())
     val entries = _entries.asStateFlow()
+    // 百分比和速度只影响下载页，浏览页面仅在可播状态或副本变化时重新计算。
+    internal val browsing = entries.distinctUntilChanged { old, new ->
+        old.size == new.size && old.indices.all { old[it].sameAvailability(new[it]) }
+    }.stateIn(app.appScope, SharingStarted.Eagerly, emptyList())
     private val initialized = MutableStateFlow(false)
     suspend fun snapshot(): List<SavedItem> {
         initialized.first { it }
@@ -260,8 +270,10 @@ class OfflineStore(private val app: ArcLightApp) {
         val run = ++revision
         app.appScope.launch {
             val current = manager.currentDownloads.associateBy { it.request.id }
+            val previous = _entries.value
             val unmet = manager.notMetRequirements
             val result = withContext(Dispatchers.IO) {
+                val known = previous.associateBy { it.request.id }
                 val storage = availableBytes()
                 val saved = cache.cacheSpace
                 val keys by lazy { cache.keys.groupBy { it.substringBefore('|') } }
@@ -270,7 +282,8 @@ class OfflineStore(private val app: ArcLightApp) {
                         while (cursor.moveToNext()) {
                             val persisted = cursor.download
                             val row = current[persisted.request.id] ?: persisted
-                            val meta = OfflineMeta.parse(row.request.data)
+                            val meta = known[row.request.id]?.takeIf { it.request.data.contentEquals(row.request.data) }
+                                ?.meta ?: OfflineMeta.parse(row.request.data)
                             val damaged = row.state == Download.STATE_COMPLETED &&
                                 !checked.getOrPut(row.request.id) { hasMedia(row, keys) }
                             add(SavedItem(row.request, meta, row.state, row.stopReason, row.bytesDownloaded,

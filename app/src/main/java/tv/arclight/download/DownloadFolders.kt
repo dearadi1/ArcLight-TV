@@ -14,7 +14,7 @@ internal data class DownloadFolder(
 
 // Preserve seasons, edition suffixes and punctuation. Without a year, only join known siblings.
 internal fun OfflineMeta.folderKey(): String {
-    val name = normalize(title)
+    val name = normalizedTitle
     return if (year.isBlank() || name.isEmpty()) "site:${film().key}"
     else "title:$year:$name"
 }

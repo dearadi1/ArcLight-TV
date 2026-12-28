@@ -9,7 +9,7 @@ import tv.arclight.data.normalize
 
 /** A folder groups versions for management. Playback needs a particular edition and episode. */
 private fun OfflineMeta.sameWork(film: Film): Boolean {
-    if (title.isBlank() || title != film.title && normalize(title) != normalize(film.title)) return false
+    if (title.isBlank() || title != film.title && normalizedTitle != film.normalizedTitle) return false
     if (year.isNotBlank() && film.year.isNotBlank() && year != film.year) return false
     if (subject.isNotBlank() && film.doubanId.isNotBlank() && subject != film.doubanId) return false
     if (season.isNotBlank() && film.season.isNotBlank() && season != film.season) return false

@@ -386,7 +386,7 @@ private fun PlayerSession(vm: Theater, viewing: Viewing) {
     }
     when (pane) {
         PlayerPane.SOURCES -> AlternativesSheet(vm, c.choice, ::close) { next, keep -> c.choose(next, keep, preferLocal = false) }
-        PlayerPane.DOWNLOAD -> DownloadSheet(c.choice, ::close)
+        PlayerPane.DOWNLOAD -> DownloadSheet(vm, c.choice, ::close)
         PlayerPane.QUEUE -> QueueSheet(vm, c, ::close)
         else -> Unit
     }

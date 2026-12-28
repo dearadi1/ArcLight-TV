@@ -2,21 +2,48 @@ package tv.arclight.download
 
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.offline.DownloadHelper
 import androidx.media3.exoplayer.offline.DownloadRequest
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import tv.arclight.ArcLightApp
 import tv.arclight.data.Choice
+import tv.arclight.playback.TrackSummary
 import tv.arclight.playback.mediaItem
 import tv.arclight.playback.online
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+private fun Tracks.requireDownloadable() {
+    require(isTypeSelected(C.TRACK_TYPE_VIDEO)) { "未选中视频轨道" }
+    for (group in groups) for (index in 0 until group.length) {
+        if (group.isTrackSelected(index)) require(group.getTrackFormat(index).drmInitData == null) {
+            "不支持离线授权内容"
+        }
+    }
+}
+
+private fun DownloadHelper.selectedTracks() = TrackSummary().apply {
+    require(periodCount > 0)
+    for (period in 0 until periodCount) {
+        val tracks = getTracks(period)
+        tracks.requireDownloadable()
+        add(tracks, selectedOnly = true)
+    }
+}.build()
+
+private fun Quality.parameters() = TrackSelectionParameters.Builder()
+    .setForceHighestSupportedBitrate(true)
+    .setMaxVideoSize(Int.MAX_VALUE, if (height == 0) Int.MAX_VALUE else height)
+    .setPreferredAudioLanguage(audio.ifEmpty { null })
+    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, text.isEmpty())
+    .setPreferredTextLanguage(text.takeUnless { it.isEmpty() || it == "auto" }).build()
 
 suspend fun ArcLightApp.prepareDownload(choice: Choice, quality: Quality): DownloadRequest =
     withContext(Dispatchers.Main.immediate) {
@@ -32,15 +59,9 @@ suspend fun ArcLightApp.prepareDownload(choice: Choice, quality: Quality): Downl
             return@withContext DownloadRequest.Builder(meta.downloadId, config.uri)
                 .setData(meta.toBytes()).build()
         }
-        val params = DefaultTrackSelector.Parameters.Builder(this@prepareDownload)
-            .setForceHighestSupportedBitrate(true)
-            .setMaxVideoSize(Int.MAX_VALUE, if (quality.height == 0) Int.MAX_VALUE else quality.height)
-            .setPreferredAudioLanguage(quality.audio.ifEmpty { null })
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, quality.text.isEmpty())
-            .setPreferredTextLanguage(quality.text.ifEmpty { null }).build()
         val helper = DownloadHelper.Factory().setDataSourceFactory(online(meta.site))
             .setRenderersFactory(DefaultRenderersFactory(this@prepareDownload).setEnableDecoderFallback(true))
-            .setTrackSelectionParameters(params).create(item)
+            .setTrackSelectionParameters(quality.parameters()).create(item)
         try {
             withTimeout(35_000) {
                 suspendCancellableCoroutine { continuation ->
@@ -55,19 +76,8 @@ suspend fun ArcLightApp.prepareDownload(choice: Choice, quality: Quality): Downl
                     })
                 }
             }
-            require(helper.periodCount > 0)
-            for (p in 0 until helper.periodCount) {
-                val tracks = helper.getTracks(p)
-                require(tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) { "未选中视频轨道" }
-                for (group in tracks.groups) {
-                    for (i in 0 until group.length) {
-                        if (group.isTrackSelected(i)) require(group.getTrackFormat(i).drmInitData == null) {
-                            "不支持离线授权内容"
-                        }
-                    }
-                }
-            }
-            helper.getDownloadRequest(meta.downloadId, meta.toBytes())
+            val selected = meta.copy(selectedTracks = helper.selectedTracks())
+            helper.getDownloadRequest(meta.downloadId, selected.toBytes())
         } finally {
             helper.release()
         }

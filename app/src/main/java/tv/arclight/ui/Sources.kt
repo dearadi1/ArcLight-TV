@@ -199,7 +199,8 @@ fun Sources(vm: Theater, settings: Settings) {
             }
         }
     }
-    val first = rememberInitialFocus(preview == null, mode.isEmpty() || mode == "wallpaper")
+    // 对话框由系统恢复焦点，避免关闭播放偏好或关于窗口后又跳回顶部。
+    val first = rememberInitialFocus(preview == null, mode == "link" || mode == "plain" || mode == "clear")
     val options = rememberScrollState()
     val sites = rememberLazyListState()
     OnJumpToTop {
@@ -237,6 +238,7 @@ fun Sources(vm: Theater, settings: Settings) {
             }
             Spacer(Modifier.height(1.dp))
             SettingRow("自动换源", settings.automatic) { vm.autoSwitch(!settings.automatic) }
+            TrackSetting(settings.tracks) { mode = "tracks" }
             SettingRow("允许 HTTP 明文访问", settings.allowHttp) {
                 if (settings.allowHttp) vm.allowPlain(false) else mode = "plain"
             }
@@ -253,7 +255,7 @@ fun Sources(vm: Theater, settings: Settings) {
             WallpaperSetting(settings.wallpaper) { mode = "wallpaper" }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Action("声画测试", Mark.SCREEN, small = true, keepLabel = layout.compact) { vm.sample() }
-                Action("关于弧光", Mark.INFO, small = true, keepLabel = layout.compact) { mode = "about" }
+                Action("关于弧光", Mark.INFO, small = true, keepLabel = true) { mode = "about" }
             }
         }
     }
@@ -307,13 +309,16 @@ fun Sources(vm: Theater, settings: Settings) {
                 close()
             }
         }
+        "tracks" -> TrackPicker(settings.tracks, close) { vm.setTracks(it) }
         "link" -> ImportLink(vm, close)
         "plain" -> Confirm("允许 HTTP 明文访问？", "未加密的请求、片名、视频和请求头可能被查看或修改。只对可信网络和配置启用。", "允许访问", close) { vm.allowPlain(true) }
         "clear" -> Confirm("清除片源？", "将移除本机所有片源和上次导入的备份。收藏、观看记录和下载会保留。需要备份时，请先导出片源。", "清除片源", close) { vm.forgetSites() }
+        "update" -> vm.releases.update?.let { UpdateSheet(it) { mode = "about" } }
         "about" -> Sheet("弧光  ·  ${BuildConfig.VERSION_NAME}", close) {
             Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Label("电视、投影、平板与手机点播播放器", 16, Accent, lines = 2)
+                if (vm.app.online) AboutUpdates(vm.releases) { mode = "update" }
                 Column(Modifier.fillMaxWidth().glass(12.dp, GlassCardFill).padding(horizontal = 14.dp, vertical = 9.dp)) {
                     Label("联系作者", 13, Secondary)
                     Label("dearadi134679@gmail.com", 16, bold = true, lines = 2)
@@ -321,7 +326,7 @@ fun Sources(vm: Theater, settings: Settings) {
                 Label("榜单和评分来自豆瓣电影。弧光会用选中的片名向猫眼查找高清图片。播放地址和进度不会随查图请求发送。", 15, Secondary, lines = 6)
                 Label("使用 AndroidX Media3、Compose for TV、Room、DataStore、OkHttp 和 Coil。仅播放或保存你有权使用的内容。配置、收藏和下载保存在这台设备。", 15, Secondary, lines = 8)
             }
-            Action("开源许可", Mark.LIST, modifier = Modifier.focusRequester(rememberInitialFocus()), keepLabel = layout.compact) { mode = "license" }
+            Action("开源许可", Mark.LIST, modifier = if (!vm.app.online) Modifier.focusRequester(rememberInitialFocus()) else Modifier, keepLabel = true) { mode = "license" }
         }
         "license" -> LicenseSheet(close)
     }

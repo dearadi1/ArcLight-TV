@@ -89,20 +89,29 @@ class Network(private val settings: () -> Settings) {
         val call = client(site, permit).newBuilder().callTimeout(timeout.toLong(), TimeUnit.SECONDS)
             .followRedirects(follow)
             .build().newCall(Request.Builder().url(url).get().build())
+        call.readResponse {
+            if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+            it.body.byteStream().readBounded(limit)
+        }
+    }
+
+    private suspend fun <T> Call.readResponse(read: (Response) -> T): T =
         suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
+            continuation.invokeOnCancellation { cancel() }
+            enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) { continuation.resumeWithException(e) }
                 override fun onResponse(call: Call, response: Response) {
-                    val result = runCatching {
-                        response.use {
-                            if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
-                            it.body.byteStream().readBounded(limit)
-                        }
-                    }
-                    continuation.resumeWith(result)
+                    continuation.resumeWith(runCatching { response.use(read) })
                 }
             })
+        }
+
+    internal suspend fun latestRelease(): Release? {
+        // 只取跳转响应头，避免匿名 API 限流和下载整个发版页面，也不带任何片源凭据。
+        val client = base.newBuilder().followRedirects(false).callTimeout(8, TimeUnit.SECONDS).build()
+        val request = Request.Builder().url("$RELEASES/latest").head().build()
+        return client.newCall(request).readResponse {
+            if (it.isRedirect) Release.redirect(it.header("Location")) else null
         }
     }
 

@@ -18,6 +18,16 @@ class OfflineMetaTest {
         assertFalse(item.toBytes().toString(Charsets.UTF_8).contains("token"))
     }
 
+    @Test fun actualTracksRoundTripIndependentlyOfRequestedQualityAndIdentity() {
+        val info = MediaInfo(setOf(360, 480), audio = setOf("zh", "en"), noSubtitles = true)
+        val recorded = item.copy(selectedTracks = info)
+        val restored = OfflineMeta.parse(recorded.toBytes())
+        assertEquals(info, restored.selectedTracks)
+        assertEquals(720, restored.quality.height)
+        assertEquals(item.downloadId, restored.downloadId)
+        assertNull(OfflineMeta.parse(item.toBytes()).selectedTracks)
+    }
+
     @Test fun refreshingUrlsKeepsIdentityButChangingEpisodeChangesIt() {
         val fresh = season.copy(lines = listOf(Line("主线", listOf(Episode("第01集", "https://media.invalid/fresh.mp4")))))
         val selection = requireNotNull(item.refreshed(fresh))

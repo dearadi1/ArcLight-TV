@@ -40,8 +40,8 @@ internal class RemotePlayer(private val vm: Theater) {
         val key = catalog.current(film)
         return json(
             "pid" to id(c), "key" to key, "title" to film.title.display(),
-            "source" to (if (c.saved != null) "本地" else film.siteName.display()),
-            "line" to choice.track.name.display(), "episode" to choice.episode.label.display(),
+            "specs" to c.playingLabel.display(), "subtitle" to c.playingSubtitles.display(),
+            "audio" to c.selectedInfo.audioName.display(), "episode" to choice.episode.label.display(),
             "index" to choice.index, "count" to choice.track.episodes.size,
             "seriesFirst" to c.seriesFirst, "after" to c.afterEpisode.name,
             "nextEpisode" to c.usableNext()?.episode?.label?.display(),
@@ -109,7 +109,10 @@ internal class RemotePlayer(private val vm: Theater) {
                 checkCurrent()
                 val options = Matching.candidates(base, films, emptySet()).take(64)
                 catalog.switching = base to options
-                return json("items" to options.array { it.caption.display() })
+                return json("items" to options.indices.array { index ->
+                    val option = options[index]
+                    "线路 ${index + 1} · ${option.episode.label} · ${vm.inspector.known(option).label}".display()
+                })
             }
             "switch" -> {
                 val choices = catalog.switching?.takeIf { c.canSwitch && it.first === c.choice }

@@ -243,7 +243,7 @@ class DetailPreviewInstrumentedTest {
                     }
                     return value
                 }
-                for (label in listOf("影片简介", "下载", "样片   ·   换源")) {
+                for (label in listOf("影片简介", "下载", "换源")) {
                     val before = timestamp()
                     tap(label)
                     until { !window.decorView.hasWindowFocus() }

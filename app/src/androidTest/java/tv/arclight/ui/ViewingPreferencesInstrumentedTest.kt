@@ -1,0 +1,190 @@
+package tv.arclight.ui
+
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.*
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.tv.material3.MaterialTheme
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import tv.arclight.*
+import tv.arclight.data.*
+import tv.arclight.download.Quality
+
+@RunWith(AndroidJUnit4::class)
+class ViewingPreferencesInstrumentedTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext.applicationContext as ArcLightApp
+
+    private fun node(label: String): AccessibilityNodeInfo? {
+        fun find(current: AccessibilityNodeInfo, parent: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
+            // 更新选集数量时按钮仍有焦点，部分系统会一直返回操作前的缓存标签。
+            if (!current.refresh()) return null
+            val button = if (current.isClickable) current else parent
+            if (current.contentDescription?.toString() == label || current.text?.toString() == label) return button ?: current
+            for (index in 0 until current.childCount) current.getChild(index)?.let { find(it, button) }?.let { return it }
+            return null
+        }
+        return instrumentation.uiAutomation.activeRoot()?.let { find(it) }
+    }
+
+    private fun await(label: String, ready: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 7_000
+        while (!ready()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "未找到 $label" }
+            SystemClock.sleep(70)
+        }
+    }
+
+    private fun tap(label: String) = await(label) {
+        node(label)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    private fun key(code: Int) = instrumentation.sendKeyDownUpSync(code)
+
+    private fun ActivityScenario<MainActivity>.render(content: @Composable (Theater) -> Unit): Theater {
+        lateinit var theater: Theater
+        onActivity { activity ->
+            theater = ViewModelProvider(activity)[Theater::class.java]
+            theater.open(Page.SITES)
+            activity.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalLayout provides windowLayout(), LocalMotion provides false) {
+                        RemoteInput(force = true)
+                        content(theater)
+                    }
+                }
+            }
+        }
+        return theater
+    }
+
+    @Test fun promptWaitsForPlaybackAndCanBeDismissedUntilNextVersion() {
+        var calls = 0
+        val check = ReleaseCheck("0.9.0", SystemClock::elapsedRealtime) {
+            calls++
+            Release.parse("v10.1.0")
+        }
+        val blocked = mutableStateOf(true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val vm = scenario.render {
+                Label(it.page.label)
+                ReleaseReminder(it, blocked.value, check)
+            }
+            await("发现更新") { check.pending != null }
+            assertNull(node("发现新版弧光"))
+            scenario.onActivity { vm.sample(); blocked.value = false }
+            await("播放页") { node("播放") != null }
+            assertNull(node("发现新版弧光"))
+            scenario.onActivity { vm.leavePlayer() }
+            await("新版") { node("v10.1.0") != null && node("查看新版") != null }
+            tap("稍后")
+            await("关闭提醒") { node("发现新版弧光") == null && check.pending == null }
+            assertNotNull(check.update)
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun storedPreferencesAndCancelledEdits() = runBlocking<Unit> {
+        val original = app.sources.state.filterNotNull().first().tracks
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { ViewModelProvider(it)[Theater::class.java].open(Page.SITES) }
+                tap("播放偏好")
+                tap("720p")
+                tap("关闭")
+                tap("保存")
+                val desired = original.copy(height = 720, text = SUBTITLES_OFF)
+                withTimeout(5_000) { app.sources.state.filterNotNull().first { it.tracks == desired } }
+                await("偏好摘要") { node(desired.description) != null }
+                tap("播放偏好")
+                tap("恢复自动")
+                key(KeyEvent.KEYCODE_BACK)
+                await("取消") { node("恢复自动") == null }
+                assertEquals(desired, app.sources.state.value?.tracks)
+            }
+        } finally {
+            app.sources.tracks(original)
+            withTimeout(5_000) { app.sources.state.filterNotNull().first { it.tracks == original } }
+        }
+    }
+
+    private fun syntheticChoice(): Choice {
+        val episodes = (1..15).map { Episode("第${it}集", "http://127.0.0.1:18758/multi/levels.m3u8?n=$it") }
+        return Choice(Film("test", "样片站点", "test", "海岸信号", "2026", "电视剧",
+            lines = listOf(Line("内部线路", episodes)), actors = "合成演员", summary = "信号消失在海岸的另一端。".repeat(120)), 0, 4)
+    }
+
+    @Test fun switchingRowsShowTracksAndKeepTheSameEpisodeWithoutProviderNames() {
+        assumeTrue(runBlocking { app.sources.state.filterNotNull().first().active.isEmpty() })
+        val current = syntheticChoice()
+        val first = current.track.copy(name = "线路甲 720p 日语 中文字幕")
+        val second = current.track.copy(name = "线路乙 1080p 英语 无字幕")
+        val choice = current.copy(film = current.film.copy(lines = listOf(first, second)))
+        var result by mutableStateOf<Pair<Choice, Boolean>?>(null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.render { vm ->
+                AlternativesSheet(vm, choice, {}) { next, keep -> result = next to keep }
+            }
+            await("可选线路") { node("线路 2   ·   1080p") != null }
+            assertNotNull(node("字幕 中文   ·   音轨 日语"))
+            assertNotNull(node("无可选字幕   ·   音轨 英语"))
+            assertNull(node(choice.film.siteName))
+            assertNull(node(first.name))
+            assertNull(node(second.name))
+            tap("线路 2   ·   1080p")
+            await("切换并保留进度") { result == (choice.copy(line = 1) to true) }
+        }
+    }
+
+    @Test fun downloadBatchKeepsSelectionAndUsesTemporaryQuality() {
+        val choice = syntheticChoice()
+        val original = runBlocking { app.sources.state.filterNotNull().first().tracks }
+        var request by mutableStateOf<Pair<List<Choice>, Quality>?>(null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.render { vm ->
+                CompositionLocalProvider(LocalDownload provides { choices, quality -> request = choices to quality }) {
+                    DownloadSheet(vm, choice) {}
+                }
+            }
+            tap("全选")
+            await("全选") { node("加入队列（15）") != null }
+            tap("规格")
+            tap("480p")
+            tap("应用")
+            tap("加入队列（15）")
+            await("下载请求") { request != null }
+            assertEquals((0..14).toList(), request?.first?.map { it.index })
+            assertEquals(480, request?.second?.height)
+            assertEquals(original, app.sources.state.value?.tracks)
+        }
+    }
+
+    @Test fun longSummaryScrollsToCastAndClosesWithDpad() {
+        val choice = syntheticChoice()
+        var show by mutableStateOf(true)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.render {
+                if (show) SummarySheet(choice.film, true) { show = false }
+            }
+            await("简介") { node("关闭")?.isFocused == true && node("上下翻阅") != null }
+            repeat(22) {
+                if (node("合成演员")?.isVisibleToUser != true) key(KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+            await("演职员") { node("合成演员")?.isVisibleToUser == true }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("关闭简介") { !show }
+        }
+    }
+}

@@ -347,7 +347,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         val choice = selection.choice
         requireRemote(active == null || active.film.key != choice.film.key ||
             active.episode.label != choice.episode.label, "这一集正在播放")
-        plan.add(choice, selection.local, selection.position, by)
+        plan.add(choice, selection.local, selection.position, by, vm.inspector.known(choice).label)
     }
 
     private fun checkPlaybackWindow() {
@@ -441,7 +441,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
                 val groups = mutableMapOf<String, Int>()
                 return json("items" to plan.items.array {
                     json("id" to it.id, "title" to it.film.title.display(), "episode" to it.label.display(), "by" to it.by,
-                        "group" to groups.getOrPut(it.film.key) { it.id }, "current" to (current?.film?.key == it.film.key))
+                        "specs" to it.specs.display(), "group" to groups.getOrPut(it.film.key) { it.id }, "current" to (current?.film?.key == it.film.key))
                 })
             }
             "dequeue" -> plan.remove(message.getInt("item"))

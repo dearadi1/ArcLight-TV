@@ -16,6 +16,9 @@ import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.delay
 import tv.arclight.Theater
 import tv.arclight.data.Choice
+import tv.arclight.data.MediaInfo
+import tv.arclight.data.advertised
+import tv.arclight.playback.mediaInfo
 import tv.arclight.download.SavedItem
 import tv.arclight.playback.DetailPreview
 
@@ -26,6 +29,7 @@ internal const val PREVIEW_DELAY_MS = 1250L
 @Composable
 internal fun DetailVideo(
     vm: Theater, choice: Choice, saved: SavedItem?, position: Long, modifier: Modifier = Modifier,
+    report: (MediaInfo) -> Unit = {},
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by lifecycle.currentStateAsState()
@@ -36,7 +40,14 @@ internal fun DetailVideo(
 
     // A progress update changes SavedItem but not the request or generation.
     key(choice, saved?.request, saved?.startedAt, position) {
-        val session = remember { DetailPreview(vm.app, choice, saved, diskOnly || saved != null, position) }
+        val currentReport by rememberUpdatedState(report)
+        val session = remember {
+            DetailPreview(vm.app, choice, saved, diskOnly || saved != null, position) { tracks ->
+                // 复用预览已读出的轨道，详情页不再单独请求一遍媒体文件。
+                if (!diskOnly && saved == null) vm.inspector.remember(choice, tracks)
+                currentReport(tracks.mediaInfo().withFallback(choice.advertised()))
+            }
+        }
         var render by remember { mutableStateOf(false) }
         DisposableEffect(session) {
             vm.detailPreview = session

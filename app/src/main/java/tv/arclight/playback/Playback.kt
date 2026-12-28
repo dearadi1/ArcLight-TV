@@ -16,7 +16,10 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.transform
+import tv.arclight.data.MediaInfo
+import tv.arclight.data.preferredSource
 import tv.arclight.BuildConfig
 import tv.arclight.Theater
 import tv.arclight.Viewing
@@ -85,7 +88,18 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
         .setHandleAudioBecomingNoisy(true)
         .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
-    // A replacement composition is created before Compose disposes the previous one.
+    private val defaultTracks = player.trackSelectionParameters
+    internal var selectedInfo by mutableStateOf(MediaInfo())
+        private set
+
+    internal val playingInfo: MediaInfo get() {
+        val height = size.substringAfter('×').toIntOrNull() ?: return selectedInfo
+        return selectedInfo.copy(heights = setOf(height))
+    }
+    internal val playingSubtitles get() = if (selectedInfo.noSubtitles) "字幕关闭" else selectedInfo.textName
+    internal val playingLabel get() = "${playingInfo.videoName} · $playingSubtitles · ${selectedInfo.audioName}"
+
+    // 新会话创建时，旧会话可能仍在等待 Compose 释放。
     private var session: MediaSession? = null
     internal var crop by mutableStateOf(false)
     internal var generation = 0
@@ -170,7 +184,11 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         }
         override fun onTracksChanged(tracks: Tracks) {
             this@Playback.tracks = tracks
-            if (prepared) sourceMarks = tracks.chapterMarks().fillFrom(sourceMarks)
+            if (prepared) {
+                sourceMarks = tracks.chapterMarks().fillFrom(sourceMarks)
+                selectedInfo = tracks.mediaInfo(selectedOnly = true)
+                if (saved == null && !initial.demo) vm.inspector.remember(choice, tracks)
+            }
         }
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (prepared && reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
@@ -250,6 +268,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         paused = false
         length = 0
         tracks = Tracks.EMPTY
+        selectedInfo = MediaInfo()
         captions = emptyList()
         size = ""
         val prefix = initial.previewBuffer?.takeIf { generation == 1 && copy == null && next == initial.choice }
@@ -258,8 +277,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
             prefix.clear()
         }
         val source = app.videoSource(next, copy, initial.downloadsOnly, initial.demo, buffer = prefix)
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+        player.trackSelectionParameters = if (initial.demo) defaultTracks else defaultTracks.preferred(vm.settings.tracks)
         firstFramePending = true
         player.setMediaSource(source, progress)
         player.playWhenReady = !inBackground && !sleepPaused
@@ -357,10 +375,25 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         app.appScope.launch { app.library.progress(row, ms, duration, now, old) }
     }
 
-    private fun candidate(alternates: List<tv.arclight.data.Film>): Choice? =
+    private fun candidates(alternates: List<tv.arclight.data.Film>): List<Choice> =
         Matching.candidates(choice, alternates, attempted)
-            .firstOrNull { OfflineMeta.from(it).downloadId !in attemptedIds &&
+            .filter { OfflineMeta.from(it).downloadId !in attemptedIds &&
                 vm.offline.entries.value.playbackCopy(it)?.playable != false }
+
+    private suspend fun replacement(otherSources: Boolean): Choice? {
+        if (!canSwitch || !vm.settings.automatic) return null
+        val sameSite = candidates(emptyList())
+        val preferences = vm.settings.tracks
+        if (sameSite.size == 1) return sameSite.first()
+        if (sameSite.isNotEmpty()) return sameSite.asFlow()
+            .preferredSource(preferences, vm.inspector::known, vm.inspector::inspect)
+        if (!otherSources) return null
+        return withTimeoutOrNull(22_000) {
+            vm.alternatives(choice, true).transform { film ->
+                candidates(listOf(film)).forEach { emit(it) }
+            }.preferredSource(preferences, vm.inspector::known, vm.inspector::inspect)
+        }
+    }
 
     private fun fail(reason: Trigger) {
         if (released || searching || failure.isNotEmpty()) return
@@ -375,16 +408,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         val otherSources = vm.settings.active.firstOrNull { it.key == choice.film.siteKey }?.changeable == true
         switchJob = scope.launch {
             yield() // Avoid re-entering the player during event dispatch.
-            val sameSite = candidate(emptyList())
-            val target = when {
-                saved != null || !canSwitch || !vm.settings.automatic -> null
-                sameSite != null -> sameSite
-                !otherSources -> null
-                else -> withTimeoutOrNull(22_000) {
-                    vm.alternatives(choice, true).firstOrNull { candidate(listOf(it)) != null }
-                        ?.let { candidate(listOf(it)) }
-                }
-            }
+            val target = replacement(otherSources)
             if (released) return@launch
             if (target == null) {
                 failure = when {
@@ -401,7 +425,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
             } else {
                 changes++
                 val same = choice.film.key == target.film.key
-                hint("${reason.description}  ·  已切换到 ${target.caption}")
+                hint("${reason.description} · 已切换 · ${vm.inspector.known(target).label}")
                 report(if (same) "switch_line" else "switch_site")
                 load(target, position, copy = vm.offline.entries.value.playbackCopy(target))
             }
@@ -543,6 +567,11 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
     fun selectTrack(type: Int, group: Tracks.Group?, index: Int) {
         val builder = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(type).setTrackTypeDisabled(type, group == null && type == C.TRACK_TYPE_TEXT)
+        if (type == C.TRACK_TYPE_VIDEO) {
+            // 用户手动选画质或切回自动时，本集不再受默认清晰度上限约束。
+            builder.setMaxVideoSize(defaultTracks.maxVideoWidth, defaultTracks.maxVideoHeight)
+                .setForceHighestSupportedBitrate(false)
+        }
         if (group != null) builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
         watch.sample(SystemClock.elapsedRealtime(), Phase.SEEKING)
         player.trackSelectionParameters = builder.build()
