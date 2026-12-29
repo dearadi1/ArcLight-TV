@@ -34,7 +34,7 @@ internal fun PosterCard(
     cacheCard: Boolean = false, artwork: @Composable BoxScope.(picture: Modifier, focused: Boolean) -> Unit,
 ) {
     Tile(modifier, radius = 10.dp, zoom = 1.065f, cacheCard = cacheCard, options = options, click = click) { focused ->
-        val picture = if (!LocalMotion.current) Modifier.matchParentSize() else {
+        val picture = if (!LocalMotion.current || LocalTvBrowsing.current) Modifier.matchParentSize() else {
             val travel = LocalTravel.current
             val quick = remember(focused) { travel.rapid() }
             val depth = animateFloatAsState(if (focused) 1.046f else 1f,

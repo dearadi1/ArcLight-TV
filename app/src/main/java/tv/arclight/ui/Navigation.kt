@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.InputMode
@@ -26,6 +27,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.offline.Download
 import kotlinx.coroutines.delay
@@ -60,6 +62,29 @@ internal fun browseTransition(page: Page, slidingTabs: Boolean): Transition<Page
         state.targetState = page
     }
     return rememberTransition(state, label = "browse pages")
+}
+
+/** TV pages share the wallpaper. Dispose the old tree immediately, including its
+ * focus handlers and image work. Only the incoming layer moves, without alpha buffers. */
+@Composable
+internal fun TvPage(page: Page, motion: Boolean, content: @Composable (Page, Modifier) -> Unit) {
+    // Commit the focus change first. Building the destination on the same frame
+    // delays the first visible feedback, especially for the settings controls.
+    var displayed by remember { mutableStateOf(page) }
+    var direction by remember { mutableIntStateOf(0) }
+    LaunchedEffect(page) {
+        direction = if (page == Page.HOME) 0 else tabDirection(displayed, page)
+        displayed = page
+    }
+    key(displayed) {
+        val start = direction
+        val entry = if (!motion || start == 0) Modifier else {
+            val shift = remember { Animatable(start.toFloat()) }
+            LaunchedEffect(Unit) { shift.animateTo(0f, tween(155, easing = LinearOutSlowInEasing)) }
+            Modifier.graphicsLayer { translationX = 10.dp.toPx() * shift.value }
+        }
+        content(displayed, entry)
+    }
 }
 
 /** A shortcut operates on the current tab, even inside a download folder whose
@@ -160,29 +185,30 @@ internal fun wallTime(): String {
 }
 
 @Composable
-internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<Page>, intro: LaunchIntro? = null) {
+internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<Page>?, intro: LaunchIntro? = null) {
     val nav = LocalTabs.current
     val home = vm.page == Page.HOME
     val motion = LocalMotion.current
     val manager = LocalFocusManager.current
     val layout = LocalLayout.current
     if (layout.portrait) {
-        val offset = pages.animateFloat(transitionSpec = {
+        val offset = requireNotNull(pages).animateFloat(transitionSpec = {
             if (motion && tabDirection(initialState, targetState) != 0) tabSlide() else snap()
         }, label = "phone tab position") { it.tabSlot.coerceAtLeast(0).toFloat() }
         PhoneNavigation(vm, items.any { it.state == Download.STATE_DOWNLOADING }, intro, offset)
         return
     }
+    val tv = LocalTvBrowsing.current
     val current = vm.page.tabSlot.coerceAtLeast(0)
-    val offset = animateFloatAsState(current.toFloat(),
-        animationSpec = if (motion) spring(.86f, 600f) else snap(), label = "active tab")
+    val offset = if (!motion) rememberUpdatedState(current.toFloat()) else animateFloatAsState(current.toFloat(),
+        animationSpec = if (tv) tween(155) else spring(.86f, 600f), label = "active tab")
     val width = layout.tabWidth
     val room = 39.dp
     val phone = remember { FocusRequester() }
     val queue = remember { FocusRequester() }
     val showPhone = vm.app.online && layout.headerQr
     val showClock = !layout.headerQr || layout.contentWidth >= 628.dp
-    val color by animateColorAsState(if (nav.focused == vm.page) Ink else Color(0x47FFFFFF),
+    val color = animateColorAsState(if (nav.focused == vm.page) Ink else Color(0x47FFFFFF),
         if (motion) tween(105) else snap(), label = "focus material")
     Box(Modifier.fillMaxWidth().safeDrawingPadding().height(layout.header).padding(horizontal = Edge)) {
         Row(Modifier.fillMaxSize().graphicsLayer { alpha = if (layout.width < 515.dp) 0f else 1f }, verticalAlignment = Alignment.CenterVertically) {
@@ -210,7 +236,7 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
             .glass(fill = Color(0xA614161D)).padding(4.dp).height(if (layout.narrow) 42.dp else 38.dp)) {
             Box(Modifier.width(width + room).fillMaxHeight().graphicsLayer {
                 translationX = width.toPx() * offset.value
-            }.clip(Pill).background(color))
+            }.clip(Pill).drawBehind { drawRect(color.value) })
             Row(Modifier.onPreviewKeyEvent { event ->
                 val step = when (event.key) {
                     Key.DirectionLeft -> -1
@@ -227,14 +253,14 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
                     val active = current == i
                     val source = remember { MutableInteractionSource() }
                     val pressed by source.collectIsPressedAsState()
-                    val tint by animateColorAsState(when {
+                    val tint = animateColorAsState(when {
                         active && nav.focused == page -> OnLight
                         active -> Ink
                         else -> Color(0xE4EFF0F6)
                     }, if (motion) tween(120) else snap(), label = "tab text")
                     val size = animateFloatAsState(if (pressed && motion) .9f else 1f, spring(.78f, 680f), label = "tab push")
-                    val expansion by animateDpAsState(if (active) room else 0.dp,
-                        if (motion) tween(175) else snap(), label = "tab label")
+                    val extra = if (active) room else 0.dp
+                    val expansion = if (tv || !motion) extra else animateDpAsState(extra, tween(175), label = "tab label").value
                     Row(Modifier.width(width + expansion).fillMaxHeight().focusRequester(nav.tab(page))
                         .focusProperties {
                             canFocus = active || nav.focused != null
@@ -250,16 +276,32 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
                                 else manager.moveFocus(FocusDirection.Down)
                             } else vm.open(page)
                         }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Symbol(mark, tint, 19.dp)
-                        if (active && expansion > 14.dp) {
-                            val alpha = ((expansion.value - 14f) / 25f).coerceIn(0f, 1f)
-                            Box(Modifier.width(expansion).graphicsLayer { this.alpha = alpha }, Alignment.CenterEnd) {
-                                Label(page.label, 15, tint, true, modifier = Modifier.requiredWidth(31.dp).clearAndSetSemantics { })
-                            }
-                        }
+                        TabFace(i, current, mark, page.label, tint, expansion, room, offset.takeIf { tv && motion })
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.TabFace(
+    index: Int, current: Int, mark: Mark, label: String, tint: State<Color>,
+    expansion: Dp, room: Dp, position: State<Float>?,
+) {
+    // TV hit boxes get their final widths once. Move icons with the indicator
+    // without remeasuring the header or reading the animation in composition.
+    if (position == null) Symbol(mark, tint.value, 19.dp)
+    else Box(Modifier.graphicsLayer {
+        val space = (index - position.value).coerceIn(0f, 1f)
+        translationX = room.toPx() * (space - if (index > current) 1f else 0f)
+    }) { Symbol(mark, tint.value, 19.dp) }
+    if (index == current && expansion > 14.dp) {
+        Box(Modifier.width(expansion).graphicsLayer {
+            alpha = if (position != null) (1f - 2f * kotlin.math.abs(index - position.value)).coerceIn(0f, 1f)
+                else ((expansion.value - 14f) / 25f).coerceIn(0f, 1f)
+        }, Alignment.CenterEnd) {
+            Label(label, 15, tint.value, true, modifier = Modifier.requiredWidth(31.dp).clearAndSetSemantics { })
         }
     }
 }

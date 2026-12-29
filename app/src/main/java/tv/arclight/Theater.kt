@@ -175,12 +175,17 @@ class Theater(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshCharts() {
+    private var lastChartLoad: Long? = null
+
+    fun refreshCharts(automatic: Boolean = false) {
         if (page != Page.HOME || chartJob?.isActive == true) return
+        val today = LocalDate.now()
+        val last = lastChartLoad
+        if (automatic && last != null && reuseCharts(android.os.SystemClock.elapsedRealtime() - last,
+                homeDate == today, chartRows.isNotEmpty())) return
         chartJob = viewModelScope.launch {
             chartLoading = true
             try {
-                val today = LocalDate.now()
                 if (!chartSnapshotReady) dailyPool = dailyFilms.saved()
                 val batch = async {
                     if (online) dailyFilms.refresh(today, dailyPool) else dailyPool
@@ -213,6 +218,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
                 posters.clean()
                 app.years.clean()
                 app.cinema.clean()
+                lastChartLoad = android.os.SystemClock.elapsedRealtime()
             } finally {
                 chartSnapshotReady = true
                 chartLoading = false
@@ -258,8 +264,10 @@ class Theater(application: Application) : AndroidViewModel(application) {
             if (section == Page.DETAIL) interruptedDetail?.let { detail = it }
             interruptedDetail = null
         }
+        // Downloads refreshes on composition. Only an already visible page (e.g. a
+        // second notification tap) needs an explicit index read here.
+        if (section == Page.SAVED && page == section) offline.refresh()
         page = section
-        if (section == Page.SAVED) offline.refresh()
         if (section != Page.PLAYER) viewing = null
     }
 

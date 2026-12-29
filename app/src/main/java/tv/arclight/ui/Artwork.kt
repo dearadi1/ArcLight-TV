@@ -140,9 +140,14 @@ private val LocalHighlight = staticCompositionLocalOf<MutableState<Highlight?>?>
 internal fun HighlightFilm(film: Film?, selected: Boolean, subject: Subject? = null) {
     val target = LocalHighlight.current ?: return
     if (selected && LocalFront.current) {
-        DisposableEffect(target, film, subject) {
-            val item = Highlight(film, subject)
+        val input = LocalTravel.current
+        val tv = LocalTvBrowsing.current
+        val item = remember(film, subject) { Highlight(film, subject) }
+        LaunchedEffect(target, item, tv) {
+            if (tv) delay(input.remaining(SystemClock.uptimeMillis()))
             target.value = item
+        }
+        DisposableEffect(target, item) {
             onDispose { if (target.value === item) target.value = null }
         }
     }
@@ -394,9 +399,12 @@ internal fun Backdrop(
         if (motion) amount.animateTo(1f, tween(390, easing = LinearOutSlowInEasing)) else amount.snapTo(1f)
         previous = null
     }
-    // A reduced-motion TV composites a single opaque frame. Keep the local
-    // wallpaper loaded but avoid drawing it and two gradients underneath.
-    if (home && !motion && LocalFront.current && visible?.shaded == true && amount.value == 1f) {
+    // TV Home never moves as a whole. Skip the wallpaper under a fully opaque
+    // frame, including a blend of two pre-shaded images. Observe only the boundary.
+    val opaque by remember {
+        derivedStateOf { visible?.shaded == true && (previous?.shaded == true || amount.value == 1f) }
+    }
+    if (home && (!motion || LocalTvBrowsing.current) && LocalFront.current && opaque) {
         val covered = LocalWallpaperCovered.current
         DisposableEffect(covered) {
             covered?.value = true

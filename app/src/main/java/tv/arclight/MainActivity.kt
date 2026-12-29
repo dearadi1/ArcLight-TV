@@ -166,14 +166,15 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
     val intro = launch.takeIf { it.active && motion && vm.page == Page.HOME }
     // Fetch chart data from the outset. Only inflate the heavy home shelves
     // once the complete wordmark is stationary, before it moves into the bar.
-    if (vm.page == Page.HOME) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshCharts() }
+    if (vm.page == Page.HOME) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshCharts(automatic = true) }
     val reveal = intro != null && !intro.prepareHome
     if (config != null && intro == null && launch.active) SideEffect { launch.active = false }
     val layout = windowLayout()
+    val tvBrowsing = !layout.portrait && vm.page != Page.PLAYER && remoteScreen()
     val richMotion = phoneMotion(motion && !vm.app.profile.limited && vm.page != Page.PLAYER)
     val wallpaperCovered = remember { mutableStateOf(false) }
     CompositionLocalProvider(LocalRemote provides vm.remote, LocalDownload provides startDownload, LocalMotion provides motion,
-        LocalWallpaperCovered provides wallpaperCovered,
+        LocalWallpaperCovered provides wallpaperCovered, LocalTvBrowsing provides tvBrowsing,
         LocalLayout provides layout, LocalRichMotion provides richMotion,
         LocalTravel provides travel, LocalTabs provides tabs, LocalCardMenu provides cards,
         LocalTop provides vm.page.takeUnless { it == Page.DETAIL || it == Page.PLAYER }?.let(tabs::tab),
@@ -215,8 +216,34 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                     settings == null -> if (intro == null) Wordmark(Modifier.align(Alignment.Center))
                     vm.page == Page.PLAYER -> vm.viewing?.let { PlayerPage(vm, it) }
                     else -> {
-                        val pages = browseTransition(vm.page, layout.portrait && motion)
-                        pages.AnimatedContent(Modifier.fillMaxSize().clipToBounds(), transitionSpec = {
+                        val content: @Composable (Page, Modifier) -> Unit = { section, entry ->
+                            val front = section == vm.page
+                            CompositionLocalProvider(LocalFront provides front,
+                                LocalAutoFocus provides tabs.shouldEnterContent(section)) {
+                                Box(Modifier.fillMaxSize().then(if (!front) Modifier.focusProperties { canFocus = false } else Modifier)) {
+                                    when (section) {
+                                        Page.HOME -> Home(vm, settings, library, downloads, opening = intro != null)
+                                        Page.DETAIL -> vm.detail?.let { Details(vm, it, library, downloads) }
+                                        else -> BrowseSurface {
+                                            Box(Modifier.fillMaxSize().then(entry).safeDrawingPadding()
+                                                .padding(top = layout.header + 6.dp, start = Edge, end = Edge,
+                                                    bottom = layout.bottomBar)) {
+                                                when (section) {
+                                                    Page.SEARCH -> Search(vm, settings)
+                                                    Page.SITES -> Sources(vm, settings)
+                                                    Page.LIBRARY -> Collection(vm, library)
+                                                    Page.SAVED -> Downloads(vm, vm.offline.entries.collectAsStateWithLifecycle().value)
+                                                    else -> Unit
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val pages = if (tvBrowsing) null else browseTransition(vm.page, layout.portrait && motion)
+                        if (pages == null) TvPage(vm.page, motion, content)
+                        else pages.AnimatedContent(Modifier.fillMaxSize().clipToBounds(), transitionSpec = {
                             val direction = tabDirection(initialState, targetState)
                             if (!motion) EnterTransition.None.togetherWith(ExitTransition.None)
                             else if (layout.portrait && direction != 0) {
@@ -239,31 +266,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                                 (fadeIn(tween(210, 40)) + slideInHorizontally(tween(290, easing = LinearOutSlowInEasing)) { sign * it / 32 })
                                     .togetherWith(fadeOut(tween(135)) + slideOutHorizontally(tween(200)) { -sign * it / 46 })
                             }
-                        }) { section ->
-                            val front = section == vm.page
-                            CompositionLocalProvider(LocalFront provides front,
-                                LocalAutoFocus provides tabs.shouldEnterContent(section)) {
-                                Box(Modifier.fillMaxSize().then(if (!front) Modifier.focusProperties { canFocus = false } else Modifier)) {
-                                    when (section) {
-                                        Page.HOME -> Home(vm, settings, library, downloads, opening = intro != null)
-                                        Page.DETAIL -> vm.detail?.let { Details(vm, it, library, downloads) }
-                                        else -> BrowseSurface {
-                                            Box(Modifier.fillMaxSize().safeDrawingPadding()
-                                                .padding(top = layout.header + 6.dp, start = Edge, end = Edge,
-                                                    bottom = layout.bottomBar)) {
-                                                when (section) {
-                                                    Page.SEARCH -> Search(vm, settings)
-                                                    Page.SITES -> Sources(vm, settings)
-                                                    Page.LIBRARY -> Collection(vm, library)
-                                                    Page.SAVED -> Downloads(vm, vm.offline.entries.collectAsStateWithLifecycle().value)
-                                                    else -> Unit
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        }) { content(it, Modifier) }
                         if (vm.page != Page.DETAIL) Navigation(vm, downloads, pages, intro)
                     }
                 }

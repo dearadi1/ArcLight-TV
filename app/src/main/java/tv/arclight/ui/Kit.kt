@@ -71,6 +71,7 @@ val OnLight = Color(0xFF101015)
 val Warn = Color(0xFFFFAE9A)
 val Edge: Dp @Composable get() = LocalLayout.current.edge
 val Pill = RoundedCornerShape(50)
+internal val LocalTvBrowsing = staticCompositionLocalOf { false }
 val LocalMotion = staticCompositionLocalOf { true }
 val LocalTop = compositionLocalOf<FocusRequester?> { null }
 val LocalFront = compositionLocalOf { true }
@@ -79,7 +80,7 @@ internal val LocalAutoFocus = compositionLocalOf { true }
 // Only a TV or a non-touch device needs to override the window's initial input
 // mode. On phones and tablets Android switches modes as the user changes input.
 @Composable
-private fun remoteScreen(): Boolean {
+internal fun remoteScreen(): Boolean {
     val config = LocalConfiguration.current
     return config.touchscreen == Configuration.TOUCHSCREEN_NOTOUCH ||
         config.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
@@ -226,16 +227,17 @@ internal fun Tile(
     // Sample once per focus change. Held arrows still get a focus ring and a
     // lift, without starting a 3-D tilt and moving highlight on each tile.
     val quick = remember(focused) { travel.rapid() }
-    val lively = zoom > 1f && outline && !quick
+    val tv = LocalTvBrowsing.current
+    val lively = zoom > 1f && outline && !quick && !tv
     val target = when {
         pressed -> if (rich) .935f else .973f
         focused -> zoom
         else -> 1f
     }
-    val size = animateFloatAsState(target, if (quick) tween(126) else spring(
+    val size = animateFloatAsState(target, if (quick || tv) tween(if (quick) 110 else 155) else spring(
         dampingRatio = if (pressed) .92f else if (rich) .62f else .76f,
         stiffness = if (pressed) 1050f else 470f), label = "focus lift")
-    LaunchedEffect(focused, lively) {
+    if (!tv) LaunchedEffect(focused, lively) {
         if (focused && lively) {
             dx = travel.x
             dy = travel.y
@@ -434,20 +436,21 @@ internal fun Action(
             return@Tile
         }
         val expanded = !icon || focused
-        val pad by animateDpAsState(if (compact) 9.dp else if (expanded) (if (small) 13.dp else 19.dp) else if (small) 9.dp else 11.dp,
-            if (motion) tween(175) else snap(), label = "button padding")
+        val padding = if (compact) 9.dp else if (expanded) (if (small) 13.dp else 19.dp) else if (small) 9.dp else 11.dp
+        val expandOnFocus = icon && motion
+        val pad = if (expandOnFocus) animateDpAsState(padding, tween(175), label = "button padding").value else padding
         Row(Modifier.fillMaxHeight().align(Alignment.Center).padding(horizontal = pad),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (mark != null) Symbol(mark, tint, if (small) 17.dp else 21.dp)
-            AnimatedVisibility(visible = expanded,
-                enter = if (motion) expandHorizontally(tween(182), expandFrom = Alignment.Start) + fadeIn(tween(125, 55))
-                    else EnterTransition.None,
-                exit = if (motion) shrinkHorizontally(tween(182), shrinkTowards = Alignment.Start) + fadeOut(tween(75))
-                    else ExitTransition.None
-            ) {
+            val label: @Composable () -> Unit = {
                 Label(title, if (small) 14 else 16, tint, true, modifier = Modifier.padding(start = if (mark == null) 0.dp else 7.dp)
                     .clearAndSetSemantics { })
             }
+            if (expandOnFocus) AnimatedVisibility(visible = expanded,
+                enter = expandHorizontally(tween(182), expandFrom = Alignment.Start) + fadeIn(tween(125, 55)),
+                exit = shrinkHorizontally(tween(182), shrinkTowards = Alignment.Start) + fadeOut(tween(75))
+            ) { label() }
+            else if (expanded) label()
         }
     }
 }

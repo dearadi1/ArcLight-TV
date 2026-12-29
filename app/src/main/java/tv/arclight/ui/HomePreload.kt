@@ -44,6 +44,7 @@ internal fun PreloadHome(
     val width = with(LocalDensity.current) { layout.cardWidth.roundToPx() }
     val height = with(LocalDensity.current) { layout.cardHeight.roundToPx() }
     val limited = vm.app.profile.limited
+    val tv = LocalTvBrowsing.current
     val plan by rememberUpdatedState(remember(rows, row, index, opening, limited) {
         homePlan(rows, row, index, opening, limited)
     })
@@ -83,8 +84,8 @@ internal fun PreloadHome(
                 launch {
                     while (isActive) {
                         val item = cards.next()
+                        if (limited || tv) while (input.rapid()) delay(160)
                         if (limited) {
-                            while (input.rapid()) delay(160)
                             if (busy) delay(400)
                             if (item.key !in current.near) {
                                 cards.release(item)
@@ -105,6 +106,10 @@ internal fun PreloadHome(
                     delay(if (busy) 1800 else 720)
                     while (input.rapid()) delay(200)
                     val item = backdrops.next()
+                    if (item !in plan.backgrounds) {
+                        backdrops.release(item)
+                        continue
+                    }
                     val subject = item.subject
                     val film = item.film ?: subject?.let { vm.loadArtwork(it) }
                     val base = cinemaTitle(film, subject) ?: continue
