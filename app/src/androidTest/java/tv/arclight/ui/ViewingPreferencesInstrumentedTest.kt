@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -88,6 +89,27 @@ class ViewingPreferencesInstrumentedTest {
             } finally {
                 cancelled = true
             }
+        }
+    }
+
+    @Test fun aboutCanRetryImmediatelyAndDistinguishesCachedResultsFromFreshOnes() {
+        val results = listOf(null, "v1.0.0", "v1.0.1", null, "v1.0.2").iterator()
+        val check = ReleaseCheck("1.0.0", SystemClock::elapsedRealtime, TestUpdates()) {
+            results.next()?.let { Release.parse(it) }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.render { Column { AboutUpdates(check) {} } }
+            await("检查失败") { node("无法获取 GitHub 正式版，请检查网络后重试") != null && node("发版页") != null }
+            await("检查按钮焦点") { node("检查更新")?.isFocused == true }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("当前正式版") { node("已是最新版本  ·  GitHub 正式版 1.0.0") != null }
+            tap("检查更新")
+            await("可下载新版") { node("立即下载") != null && check.update?.version == "1.0.1" }
+            tap("检查更新")
+            await("提示上次结果") { node("本次检查失败，上次发现的新版为 1.0.1") != null }
+            assertTrue(check.delayMillis < CHECK_INTERVAL / 2)
+            tap("检查更新")
+            await("重新获取新版") { check.update?.version == "1.0.2" && node("本次检查失败，上次发现的新版为 1.0.1") == null }
         }
     }
 

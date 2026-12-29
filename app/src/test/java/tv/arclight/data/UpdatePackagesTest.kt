@@ -64,6 +64,56 @@ class UpdatePackagesTest {
         }
     }
 
+    private val latestJson = """{"tag_name":"v1.2.3","html_url":"${release.page}","draft":false,"prerelease":false}"""
+
+    @Test fun latestUsesFreshGetWithoutFollowingTheRedirect() = runBlocking {
+        redirect(release.page)
+        assertEquals(release, transfer.latest())
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/dearadi1/ArcLight-TV/releases/latest", request.url.encodedPath)
+        assertEquals("no-cache", request.headers["Cache-Control"])
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun unavailableWebOrUnexpectedRedirectFallsBackToTheOfficialApi() = runBlocking {
+        for (web in listOf(
+            MockResponse.Builder().code(405).build(),
+            MockResponse.Builder().body("login").build(),
+            MockResponse.Builder().code(302).addHeader("Location", "https://example.org/tag/v1.2.3").build(),
+        )) {
+            server.enqueue(web)
+            respond(latestJson)
+            assertEquals(release, transfer.latest())
+            server.takeRequest()
+            val api = server.takeRequest()
+            assertEquals("/repos/dearadi1/ArcLight-TV/releases/latest", api.url.encodedPath)
+            assertEquals("application/vnd.github+json", api.headers["Accept"])
+            assertNull(api.headers["Authorization"])
+            assertNull(api.headers["Cookie"])
+        }
+    }
+
+    @Test fun apiCannotSupplyDraftsPreviewsOrMismatchedPages() = runBlocking {
+        for (invalid in listOf(
+            latestJson.replace("draft\":false", "draft\":true"),
+            latestJson.replace("prerelease\":false", "prerelease\":true"),
+            latestJson.replace("v1.2.3", "v1.2.3-rc.1"),
+            latestJson.replaceFirst("v1.2.3", "v9.9.9"),
+            latestJson.replace("dearadi1", "other"),
+            latestJson.replace("https:", "http:"),
+            latestJson.replace("draft", "unknown"),
+            "x".repeat(256 * 1024 + 1), "not json",
+        )) {
+            respond("")
+            respond(invalid)
+            assertNull(transfer.latest())
+        }
+        respond("")
+        server.enqueue(MockResponse.Builder().code(403).body(latestJson).build())
+        assertNull(transfer.latest())
+    }
+
     @Test fun notesOnlyContainTheSelectedReleaseBody() {
         val page = """
             <h1>导航</h1><div data-test-selector="body-content" class="markdown-body">

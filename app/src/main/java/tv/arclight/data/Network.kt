@@ -111,14 +111,7 @@ class Network(private val settings: () -> Settings) {
             })
         }
 
-    internal suspend fun latestRelease(): Release? {
-        // 只取跳转响应头，避免匿名 API 限流和下载整个发版页面，也不带任何片源凭据。
-        val client = base.newBuilder().followRedirects(false).callTimeout(8, TimeUnit.SECONDS).build()
-        val request = Request.Builder().url("$RELEASES/latest").head().build()
-        return client.newCall(request).readResponse {
-            if (it.isRedirect) Release.redirect(it.header("Location")) else null
-        }
-    }
+    internal suspend fun latestRelease() = updateTransfer.latest()
 
     suspend fun importFrom(url: String, allowHttp: Boolean): Preview = withContext(Dispatchers.IO) {
         SiteParser.preview(get(requireNotNull(webUrl(url)), null, CONFIG_LIMIT) { allowHttp })

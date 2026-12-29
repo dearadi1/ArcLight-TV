@@ -10,6 +10,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -49,6 +50,33 @@ private fun HttpUrl.isReleaseAssetHost() = isHttps && port == 443 && host in ass
 internal class UpdateTransfer(base: OkHttpClient, private val availableBytes: (File) -> Long) {
     // 片源客户端可能携带用户请求头。下载只复用匿名连接池，且先核对跳转目标再发请求。
     private val client = base.newBuilder().followRedirects(false).build()
+
+    // 用 GET 兼容不支持 HEAD 的网络，仅查看 Location，不跟随跳转或读取发版网页。
+    suspend fun latest(): Release? {
+        val request = Request.Builder().url("$RELEASES/latest").header("Cache-Control", "no-cache").build()
+        val web = withTimeoutOrNull(6_000L) {
+            optional {
+                read(request) { response ->
+                    if (response.isRedirect) Release.redirect(response.header("Location")) else null
+                }
+            }
+        }
+        if (web != null) return web
+
+        // 网页不可达时使用 GitHub 的独立 API 域名。只接受同一仓库的正式版，不采用外部下载地址。
+        val api = request.newBuilder().url("https://api.github.com/repos/dearadi1/ArcLight-TV/releases/latest")
+            .header("Accept", "application/vnd.github+json").build()
+        return withTimeoutOrNull(6_000L) {
+            optional {
+                read(api) { response ->
+                    if (response.code != 200) return@read null
+                    val json = JSONObject(response.body.byteStream().readBounded(256 * 1024))
+                    if (json.get("draft") != false || json.get("prerelease") != false) return@read null
+                    Release.parse(json.getString("tag_name"))?.takeIf { it.page == json.getString("html_url") }
+                }
+            }
+        }
+    }
 
     // 更新说明是可选内容，独立限时，不让发版网页的加载速度影响安装。
     suspend fun notes(release: Release): String? = withTimeoutOrNull(6_000L) {
