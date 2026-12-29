@@ -62,14 +62,15 @@ fun Downloads(vm: Theater, items: List<SavedItem>) {
     LaunchedEffect(openKey, selected == null) {
         if (openKey != null && selected == null) vm.leaveFolder()
     }
-    // The phone dock already translates the entire downloads page on first entry.
+    // Only folder changes need another transition inside a sliding page.
+    val pageSlides = layout.portrait || LocalTvBrowsing.current
     var entered by remember { mutableStateOf(false) }
     key(selected?.key) {
         val body = remember { FocusRequester() }
         val header = remember { FocusRequester() }
         val toggle = remember { FocusRequester() }
         val lastRow = remember { mutableStateOf<FocusRequester?>(null) }
-        val enter = remember { Animatable(if (motion && (entered || !layout.portrait)) 0f else 1f) }
+        val enter = remember { Animatable(if (motion && (entered || !pageSlides)) 0f else 1f) }
         LaunchedEffect(motion) {
             entered = true
             if (motion && enter.value < 1f) enter.animateTo(1f, tween(195, easing = LinearOutSlowInEasing))

@@ -160,6 +160,10 @@ internal fun File.replaceAtomically(text: String) {
     }
 }
 
+/** Use monotonic time for a short return to Home. A date change always refreshes daily picks. */
+internal fun reuseCharts(elapsedMs: Long, sameDay: Boolean, hasRows: Boolean): Boolean =
+    sameDay && elapsedMs in 0L until (if (hasRows) 300_000L else 15_000L)
+
 /** First page only, when a viewer enters Home. A damaged or unavailable row leaves its own snapshot intact. */
 class Charts(private val dir: File, private val get: suspend (HttpUrl) -> String) {
     private fun file(chart: Chart) = File(dir, "${chart.name}.json")

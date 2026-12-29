@@ -10,10 +10,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import tv.arclight.MainActivity
+import tv.arclight.Page
+import tv.arclight.Theater
 import tv.arclight.download.WatchedFolder
 import org.junit.Assert.*
 import org.junit.Test
@@ -41,6 +44,41 @@ class HomeExitInstrumentedTest {
             SystemClock.sleep(50)
         } while (SystemClock.elapsedRealtime() < deadline)
         fail("Missing control $label (focused=$focused)")
+    }
+
+    @Test fun rapidTabChangesKeepTheLastDestinationFocused() {
+        val config = instrumentation.targetContext.resources.configuration
+        org.junit.Assume.assumeTrue(config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            (config.touchscreen == Configuration.TOUCHSCREEN_NOTOUCH ||
+                config.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            expect("首页")
+            key(KeyEvent.KEYCODE_DPAD_UP)
+            key(KeyEvent.KEYCODE_TV_CONTENTS_MENU)
+            expect("首页", focused = true)
+            lateinit var activity: MainActivity
+            scenario.onActivity { activity = it }
+            fun move(code: Int, destination: Page) {
+                instrumentation.runOnMainSync {
+                    activity.window.superDispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                    activity.window.superDispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                    assertEquals(destination, ViewModelProvider(activity)[Theater::class.java].page)
+                }
+                SystemClock.sleep(65)
+            }
+            listOf(Page.SEARCH, Page.LIBRARY, Page.SAVED, Page.SITES).forEach {
+                move(KeyEvent.KEYCODE_DPAD_RIGHT, it)
+            }
+            move(KeyEvent.KEYCODE_DPAD_LEFT, Page.SAVED)
+            expect("离线下载")
+            expect("下载", focused = true)
+            move(KeyEvent.KEYCODE_DPAD_LEFT, Page.LIBRARY)
+            expect("我的收藏")
+            expect("片库", focused = true)
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            key(KeyEvent.KEYCODE_TV_CONTENTS_MENU)
+            expect("片库", focused = true)
+        }
     }
 
     @Test fun backAndCancelKeepHomeFocusAndBackgroundingDiscardsTheChoice() {

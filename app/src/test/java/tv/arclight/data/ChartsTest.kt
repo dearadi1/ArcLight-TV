@@ -55,7 +55,16 @@ class ChartsTest {
         assertTrue(ChartRow.read(Chart.SERIES, row).items.single().series)
     }
 
-    @Test fun eachHomeEntryFetchesAgainAndOneBadRowDoesNotEraseOtherRows() = runBlocking {
+    @Test fun automaticHomeRefreshReusesRecentRowsButRetriesAnEmptyCatalogSoon() {
+        assertTrue(reuseCharts(299_999, sameDay = true, hasRows = true))
+        assertFalse(reuseCharts(300_000, sameDay = true, hasRows = true))
+        assertTrue(reuseCharts(14_999, sameDay = true, hasRows = false))
+        assertFalse(reuseCharts(15_000, sameDay = true, hasRows = false))
+        assertFalse(reuseCharts(1, sameDay = false, hasRows = true))
+        assertFalse(reuseCharts(-1, sameDay = true, hasRows = true))
+    }
+
+    @Test fun explicitRefreshFetchesAgainAndOneBadRowDoesNotEraseOtherRows() = runBlocking {
         val directory = folder.newFolder()
         val calls = AtomicInteger()
         var cycle = 0

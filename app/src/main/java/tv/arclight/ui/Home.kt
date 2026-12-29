@@ -166,11 +166,12 @@ fun Home(vm: Theater, settings: Settings, library: List<Bookmark>, downloads: Li
     }
     val motion = LocalMotion.current
     val travel = LocalTravel.current
+    val tv = LocalTvBrowsing.current
     val quick = remember(active.key) { travel.rapid() }
     val limited = vm.app.profile.limited
     // Keep the title, focus rim and click target in sync. On small devices the
     // expensive artwork lookup waits for the last move of a rapid sequence.
-    var settled by remember(active.key) { mutableStateOf(!limited || !quick) }
+    var settled by remember(active.key) { mutableStateOf(!(limited || tv) || !quick) }
     val selectedFilm = active.subject?.let { vm.artworkFor(it) } ?: active.mark?.film()
     val art = if (settled) rememberCinemaArt(selectedFilm, subject = active.subject) else CinemaArt.Pending
     val searchResults = vm.search.results
@@ -328,7 +329,7 @@ fun Home(vm: Theater, settings: Settings, library: List<Bookmark>, downloads: Li
         } else {
             Column(Modifier.fillMaxWidth().align(Alignment.BottomStart).safeDrawingPadding()) {
                 Column(Modifier.padding(horizontal = Edge).width(495.dp)) {
-                    if (!motion) Featured(active, selectedFilm)
+                    if (!motion || tv && quick) Featured(active, selectedFilm)
                     else AnimatedContent(active, transitionSpec = {
                         if (quick) fadeIn(tween(105, 30)).togetherWith(fadeOut(tween(65))).using(null)
                         else (fadeIn(tween(200, 45)) + slideInVertically(tween(260, 30)) { it / 9 })
