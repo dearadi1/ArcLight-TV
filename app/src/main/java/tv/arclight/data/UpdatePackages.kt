@@ -121,8 +121,8 @@ internal class UpdatePackages(
 
     private fun prepareDirectory(asset: ReleaseAsset, manual: Boolean): File {
         if (!ready.isDirectory && !ready.mkdirs()) throw IOException()
-        prune(directory, "part") { it != asset }
-        prune(directory, "rejected") { it != asset }
+        prune(directory, "part") { it.name != asset.name }
+        prune(directory, "rejected") { it.name != asset.name }
         val rejection = File(directory, "${asset.name}.rejected")
         if (!manual) previousRejection(rejection)?.let { throw UpdateProblem(it, incompatible = true) }
         return rejection

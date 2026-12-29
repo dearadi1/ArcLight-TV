@@ -197,6 +197,31 @@ class ViewingPreferencesInstrumentedTest {
         }
     }
 
+    @Test fun manualDownloadSurvivesRemoteKeysAndStillYieldsToPlayback() {
+        val packages = TestUpdates().apply { hold = true }
+        val check = ReleaseCheck("0.9.0", SystemClock::elapsedRealtime, packages) { Release.parse("v10.1.0") }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val vm = scenario.render {
+                Column { AboutUpdates(check) {} }
+                ReleaseReminder(it, false, check)
+            }
+            await("立即下载") { node("立即下载") != null && node("检查更新")?.isFocused == true }
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            await("下载按钮焦点") { node("立即下载")?.isFocused == true }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("手动下载") { check.requested && check.progress == 42 }
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            await("返回检查按钮") { node("检查更新")?.isFocused == true }
+            instrumentation.waitForIdleSync()
+            assertFalse(packages.cancelled)
+            assertEquals(1, packages.downloads)
+            assertEquals(42, check.progress)
+            scenario.onActivity { vm.sample() }
+            await("进入播放后停止更新下载") { packages.cancelled && check.progress < 0 }
+            assertNull(check.problem)
+        }
+    }
+
     @Test fun idleDownloadYieldsToPlaybackAndResumesWithoutInterruptingIt() {
         val packages = TestUpdates().apply { hold = true }
         val check = ReleaseCheck("0.9.0", SystemClock::elapsedRealtime, packages) { Release.parse("v10.1.0") }

@@ -72,9 +72,15 @@ private fun IdleDownload(
     val requested = releases.requested
     var idle by remember(update) { mutableStateOf(false) }
     LaunchedEffect(releases, update, requested) {
+        // 用户主动下载后，移动焦点或抬键不应取消传输。播放或切到后台仍会移除此组件。
+        if (requested) {
+            idle = true
+            releases.prepare()
+            return@LaunchedEffect
+        }
         vm.lastInteraction.collectLatest {
             idle = false
-            if (!requested) delay(idleMillis)
+            delay(idleMillis)
             idle = true
             releases.prepareWhenDue(update)
         }
@@ -88,6 +94,7 @@ private fun ReleaseCheck.description(): String = when {
     checking -> "正在检查 GitHub 正式版…"
     ready != null -> "新版 ${ready?.version} 已下载并校验"
     progress == 100 -> "正在校验安装包…"
+    progress == 0 -> "正在获取 ${update?.version} 安装包…"
     progress >= 0 -> "正在下载 ${update?.version}  ·  $progress%"
     requested -> "等待当前任务结束后下载"
     problem != null -> problem.orEmpty()

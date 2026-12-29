@@ -41,19 +41,37 @@ internal fun verifyUpdateSdk(minimum: Int, current: Int) {
 }
 
 @Suppress("DEPRECATION")
-internal fun Context.verifyUpdate(file: File, release: Release) {
-    val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-    val installed = packageManager.getPackageInfo(packageName, flags)
-    val candidate = packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+private val signingFlags get() = if (Build.VERSION.SDK_INT >= 28)
+    PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+
+@Suppress("DEPRECATION")
+internal fun PackageManager.readUpdateArchive(file: File): PackageInfo {
+    // 部分 Android 13 系统只在指定 GET_SIGNATURES 时才采集 APK 证书。
+    // API 28 起仍只比较 signingInfo 中的当前签名，不使用历史签名兜底。
+    return getPackageArchiveInfo(file.absolutePath, signingFlags or PackageManager.GET_SIGNATURES)
         ?: throw UpdateProblem("当前系统无法读取该安装包，可稍后手动重试", incompatible = true)
+}
+
+internal fun PackageInfo.verifyUpdateSigners(candidate: PackageInfo) {
+    val current = signers()
+    val incoming = candidate.signers()
+    if (current.isEmpty() || incoming.isEmpty()) {
+        throw UpdateProblem("无法读取应用或安装包签名，已停止更新", incompatible = true)
+    }
+    if (current != incoming) {
+        throw UpdateProblem("安装包签名与当前应用不一致，无法覆盖安装", incompatible = true)
+    }
+}
+
+@Suppress("DEPRECATION")
+internal fun Context.verifyUpdate(file: File, release: Release) {
+    val installed = packageManager.getPackageInfo(packageName, signingFlags)
+    val candidate = packageManager.readUpdateArchive(file)
     if (candidate.packageName != packageName || candidate.versionName != release.version || candidate.code <= installed.code) {
         throw UpdateProblem("安装包与当前应用或版本不匹配", incompatible = true)
     }
     verifyUpdateSdk(candidate.applicationInfo?.minSdkVersion ?: 0, Build.VERSION.SDK_INT)
-    val signers = installed.signers()
-    if (signers.isEmpty() || signers != candidate.signers()) {
-        throw UpdateProblem("安装包签名与当前应用不一致，无法覆盖安装", incompatible = true)
-    }
+    installed.verifyUpdateSigners(candidate)
 }
 
 internal fun Context.installUpdateIntent(file: File): Intent {

@@ -9,6 +9,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 internal const val RELEASES = "https://github.com/dearadi1/ArcLight-TV/releases"
 internal const val CHECK_INTERVAL = 12 * 60 * 60_000L
@@ -146,8 +149,14 @@ internal class ReleaseCheck(
             throw cancelled
         } catch (error: Exception) {
             if (release != update) return
-            problem = (error as? UpdateProblem)?.message ?: "下载失败，请稍后重试"
-            retryAt = now() + if (error is UpdateProblem) CHECK_INTERVAL else RETRY_INTERVAL
+            problem = when (error) {
+                is UpdateProblem -> error.message
+                is UnknownHostException -> "无法解析 GitHub 下载地址，请检查网络后重试"
+                is SocketTimeoutException -> "连接 GitHub 超时，请重试"
+                is SSLException -> "无法验证 GitHub 安全连接，请检查系统时间和网络"
+                else -> "下载失败，请稍后重试"
+            }
+            retryAt = now() + if (error is UpdateProblem && !error.temporary) CHECK_INTERVAL else RETRY_INTERVAL
         } finally {
             progress = -1
             requested = false

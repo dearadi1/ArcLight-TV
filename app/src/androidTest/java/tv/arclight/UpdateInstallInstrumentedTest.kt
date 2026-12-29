@@ -1,6 +1,9 @@
 package tv.arclight
 
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -9,7 +12,9 @@ import org.junit.runner.RunWith
 import tv.arclight.data.Release
 import tv.arclight.data.UpdateProblem
 import tv.arclight.data.installUpdateIntent
+import tv.arclight.data.readUpdateArchive
 import tv.arclight.data.verifyUpdate
+import tv.arclight.data.verifyUpdateSigners
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
@@ -17,6 +22,32 @@ class UpdateInstallInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val directory get() = File(context.filesDir, "updates/ready").apply { mkdirs() }
+
+    @Suppress("DEPRECATION")
+    @Test fun signaturesAreCheckedOnBothThePartialAndReadyApk() {
+        val manager = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val installed = manager.getPackageInfo(context.packageName, flags)
+        val platform = manager.getPackageInfo("android", flags)
+        val partial = File.createTempFile("update-signer-", ".part", context.cacheDir)
+        val ready = File(partial.path + ".apk")
+        try {
+            File(context.applicationInfo.sourceDir).copyTo(partial, overwrite = true)
+            installed.verifyUpdateSigners(manager.readUpdateArchive(partial))
+            assertTrue(partial.renameTo(ready))
+            val candidate = manager.readUpdateArchive(ready)
+            installed.verifyUpdateSigners(candidate)
+            val mismatch = assertThrows(UpdateProblem::class.java) { platform.verifyUpdateSigners(candidate) }
+            assertTrue(mismatch.incompatible)
+            assertTrue(mismatch.message.orEmpty().contains("不一致"))
+            val missing = assertThrows(UpdateProblem::class.java) { installed.verifyUpdateSigners(PackageInfo()) }
+            assertTrue(missing.incompatible)
+            assertTrue(missing.message.orEmpty().contains("无法读取"))
+        } finally {
+            partial.delete()
+            ready.delete()
+        }
+    }
 
     @Test fun installerGetsReadOnlyContentUriForReadyFilesOnly() {
         val sample = File.createTempFile("update-test-", ".apk", directory)
