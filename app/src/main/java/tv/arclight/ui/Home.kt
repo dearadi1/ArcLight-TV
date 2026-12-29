@@ -388,7 +388,9 @@ private fun PortraitFeature(
             Spacer(Modifier.height(15.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Tile(Modifier.height(46.dp).semantics { contentDescription = button }, radius = 23.dp,
-                    color = Ink, focusColor = Accent, outline = false, click = { activate(pick) }) {
+                    color = Ink, focusColor = Accent, outline = false,
+                    options = { vm.filmOptions(target, subject, pick.mark?.takeIf { shelf.continuing }) },
+                    click = { activate(pick) }) {
                     Row(Modifier.padding(horizontal = 18.dp).fillMaxHeight().clearAndSetSemantics { },
                         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Symbol(if (button == "导入片源") Mark.PLUS else Mark.PLAY, OnLight, 19.dp)

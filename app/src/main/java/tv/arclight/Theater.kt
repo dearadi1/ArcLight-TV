@@ -249,7 +249,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
         busy = false
         preview = null
         siteExport = null
-        if (section == Page.SAVED && page != Page.PLAYER) {
+        if (section == Page.SAVED && page != Page.PLAYER && page != Page.DETAIL) {
             downloadFolder = null
             focusedFolder = ""
             focusedDownload = ""
@@ -427,9 +427,25 @@ class Theater(application: Application) : AndroidViewModel(application) {
         if (!app.library.setFavorite(film, value)) notify("收藏已达 $MAX_FAVORITES 条，请在片库长按确定键取消收藏")
     }
 
+    internal fun onlineDetails(film: Film, subject: Subject?, history: Bookmark?) {
+        if (page == Page.LIBRARY) restoredCollection = film.key
+        val saved = history ?: subject?.historyIn(library.value)
+        val provider = saved?.takeIf { mark -> settings.active.any { it.key == mark.siteKey } }
+        when {
+            provider != null -> loadDetails(provider.film(), resume = false)
+            subject != null -> explore(subject)
+            settings.active.none { it.key == film.siteKey } -> notify("请先在片源设置中启用原片源")
+            else -> details(film)
+        }
+    }
+
     fun details(film: Film, resume: Boolean = false) {
         if (page == Page.SEARCH) selectedResult = film.key
         if (page == Page.LIBRARY) restoredCollection = film.key
+        loadDetails(film, resume)
+    }
+
+    private fun loadDetails(film: Film, resume: Boolean) {
         operation("未找到有效线路，可在搜索页选择其他片源") {
             showDetail(app.network.details(film), resume)
         }

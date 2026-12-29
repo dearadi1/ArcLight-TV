@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import tv.arclight.Page
 import tv.arclight.Theater
 import tv.arclight.data.*
 import kotlin.math.roundToInt
@@ -42,7 +43,11 @@ internal class CardOption(
     val confirmation: String? = null, val action: () -> Unit,
 )
 
+internal fun Theater.onlineOption(film: Film, subject: Subject? = null, history: Bookmark? = null) =
+    CardOption("查看在线页面", Mark.GLOBE) { onlineDetails(film, subject, history) }
+
 internal fun Theater.filmOptions(film: Film, subject: Subject? = null, history: Bookmark? = null) = buildList {
+    if (app.online && page != Page.SEARCH) add(onlineOption(film, subject, history))
     val saved = library.value.favoriteFor(film, subject)
     if (saved == null) add(CardOption("收藏", Mark.HEART) { favorite(film, true) })
     else add(CardOption("取消收藏", Mark.HEART) { favorite(saved.film(), false) })

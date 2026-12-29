@@ -403,10 +403,10 @@ fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
 
 /** Commands collapse to a symbol. Values (episodes, tracks, safety decisions) stay readable. */
 @Composable
-fun Action(
+internal fun Action(
     title: String, mark: Mark? = null, modifier: Modifier = Modifier, primary: Boolean = false,
     chosen: Boolean = false, small: Boolean = false, caution: Boolean = false, keepLabel: Boolean = false,
-    iconOnly: Boolean = false,
+    iconOnly: Boolean = false, options: (() -> List<CardOption>)? = null,
     onClick: () -> Unit,
 ) {
     val compact = LocalLayout.current.compact
@@ -420,7 +420,7 @@ fun Action(
     val icon = mark != null && !keepLabel
     Tile(modifier.height(height).widthIn(min = height).semantics { contentDescription = title },
         radius = height / 2, color = bg, focusColor = Ink, zoom = if (icon) 1.063f else 1.035f,
-        outline = false, reflective = true, click = onClick) { focused ->
+        outline = false, reflective = true, options = options, click = onClick) { focused ->
         val tint = when {
             mark == Mark.LIKED -> if (focused) Color(0xFFE32B4D) else Color(0xFFFF506D)
             focused -> if (caution) Color(0xFF982713) else OnLight

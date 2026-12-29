@@ -1,10 +1,12 @@
 package tv.arclight.ui
 
+import android.net.Uri
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.lifecycle.ViewModelProvider
+import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +25,7 @@ import tv.arclight.MainActivity
 import tv.arclight.Page
 import tv.arclight.Theater
 import tv.arclight.data.*
+import tv.arclight.download.*
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -54,7 +57,7 @@ class CollectionInstrumentedTest {
         control(label)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
     }
 
-    private fun historyMenu(label: String, enqueue: Boolean = false) {
+    private fun longPress(label: String) {
         await("card focus") {
             val card = control(label)
             card?.isFocused == true || card?.performAction(AccessibilityNodeInfo.ACTION_FOCUS) == true
@@ -64,14 +67,77 @@ class CollectionInstrumentedTest {
         instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, center, 0))
         SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 80L)
         instrumentation.sendKeySync(KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, center, 0))
+        await("online option") { control("查看在线页面") != null }
+    }
+
+    private fun historyMenu(label: String, enqueue: Boolean = false, online: Boolean = false) {
+        longPress(label)
+        val center = KeyEvent.KEYCODE_DPAD_CENTER
         await("history menu") {
             control("取消收藏") != null && control("加入待播列表") != null && control("删除观看记录") != null
         }
+        if (online) {
+            instrumentation.sendKeyDownUpSync(center)
+            return
+        }
         if (enqueue) {
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            repeat(2) { instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN) }
             instrumentation.sendKeyDownUpSync(center)
         } else instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await("retained focus") { control("删除观看记录") == null && control(label)?.isFocused == true }
+    }
+
+    @Test fun pausedDownloadOpensOnlineDetailsAndReturnsToTheSameFolderAndEpisode() = runBlocking<Unit> {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        val app = instrumentation.targetContext.applicationContext as ArcLightApp
+        val original = app.sources.state.filterNotNull().first()
+        assumeTrue(original.sites.all { it.api.host == "127.0.0.1" } && !original.canUndo)
+        val offline = withContext(Dispatchers.Main) { app.offline.apply { refresh() } }
+        assumeTrue(withTimeout(5_000) { offline.snapshot().isEmpty() })
+        val source = app.network.importFrom("$base/sources.json", true)
+        val site = source.sites.first().copy(key = UUID.randomUUID().toString())
+        val meta = OfflineMeta(site.key, site.name, "short", "湖畔来信", "2026", "样片", "第01集", Quality())
+        val request = DownloadRequest.Builder(meta.downloadId, Uri.parse("$base/short.mp4")).setData(meta.toBytes()).build()
+        try {
+            app.sources.replace(source.copy(sites = listOf(site)), true)
+            withContext(Dispatchers.Main) {
+                offline.reopen()
+                offline.manager.addDownload(request, STOP_USER)
+            }
+            withTimeout(5_000) { offline.entries.first { it.singleOrNull()?.canResume == true } }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var vm: Theater
+                await("home") { control("首页") != null }
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
+                scenario.onActivity {
+                    vm = ViewModelProvider(it)[Theater::class.java]
+                    vm.open(Page.SAVED)
+                }
+                val folder = "${meta.title}，下载文件夹"
+                fun checkDetails(label: String) {
+                    longPress(label)
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                    await("online details") { vm.page == Page.DETAIL && vm.detail?.film?.key == meta.film().key }
+                    scenario.onActivity {
+                        assertFalse(vm.downloadDetail)
+                        assertNull(vm.viewing)
+                        assertEquals(STOP_USER, offline.entries.value.single().reason)
+                        vm.back()
+                    }
+                    await("restored download focus") { vm.page == Page.SAVED && control(label)?.isFocused == true }
+                }
+                checkDetails(folder)
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                checkDetails("继续")
+                assertEquals(meta.folderKey(), vm.downloadFolder)
+                assertEquals(request.id, vm.focusedDownload)
+            }
+        } finally {
+            withContext(Dispatchers.Main) { offline.manager.removeDownload(request.id) }
+            withTimeout(5_000) { offline.entries.first { rows -> rows.none { it.request.id == request.id } } }
+            if (app.sources.state.filterNotNull().first().canUndo) app.sources.undo()
+            withTimeout(5_000) { app.sources.state.filterNotNull().first { it == original } }
+        }
     }
 
     @Test fun favoritesAndHistoryResumeTheSavedEpisodeButFinishedAndNewTitlesOpenDetails() = runBlocking<Unit> {
@@ -103,11 +169,30 @@ class CollectionInstrumentedTest {
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
                 scenario.onActivity {
                     vm = ViewModelProvider(it)[Theater::class.java]
+                }
+                longPress("第02集")
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                await("continue watching details") { vm.page == Page.DETAIL && vm.detail?.film?.key == lake.key }
+                scenario.onActivity {
+                    assertNull(vm.viewing)
+                    assertFalse(vm.downloadDetail)
+                    vm.back()
+                    assertEquals(Page.HOME, vm.page)
                     vm.open(Page.LIBRARY)
                 }
                 await("favorite watch state") {
                     control("第02集") != null && control("00:12") != null && control("已看完") != null
                 }
+                historyMenu(lake.title, online = true)
+                await("online episode list") { vm.page == Page.DETAIL && vm.detail?.film?.key == lake.key }
+                scenario.onActivity {
+                    assertFalse(vm.downloadDetail)
+                    assertNull(vm.viewing)
+                    assertEquals(1, vm.detail?.index)
+                    assertEquals(saved.key, vm.restoredCollection)
+                    vm.back()
+                }
+                await("favorite focus") { vm.page == Page.LIBRARY && control(lake.title)?.isFocused == true }
                 historyMenu(lake.title, enqueue = true)
                 val plan = vm.remote.plan
                 await("added from chart favorite") { plan.items.size == 1 && !vm.busy }
