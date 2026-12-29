@@ -178,6 +178,10 @@ private fun FolderGrid(vm: Theater, folders: List<DownloadFolder>, items: List<S
             DownloadFolderCard(folder, rows, if (i < columns) target.upToTabs() else target, open) {
                 val unit = if (folder.numbered) "集" else "项"
                 buildList {
+                    if (vm.app.online) {
+                        val source = rows.firstOrNull { row -> vm.settings.active.any { it.key == row.meta.site } }
+                        add(vm.onlineOption((source ?: rows.first()).meta.film()))
+                    }
                     rows.singleOrNull()?.takeIf { it.playable }?.let { item ->
                         add(CardOption("加入待播列表", Mark.QUEUE) { vm.addToQueue(item) })
                     }
@@ -289,6 +293,7 @@ private fun EpisodeList(
                         else -> "暂停" to Mark.PAUSE
                     }
                     Action(text, icon, if (i == 0) main.upToTabs() else main, small = true,
+                        options = if (vm.app.online) ({ listOf(vm.onlineOption(item.meta.film())) }) else null,
                         iconOnly = stacked || icon == Mark.PAUSE || (icon == Mark.PLAY && !item.streaming)) {
                         when {
                             item.damaged -> confirm = item to true
