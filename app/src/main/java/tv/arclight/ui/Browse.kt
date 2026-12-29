@@ -4,7 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,6 +15,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import kotlinx.coroutines.delay
 import tv.arclight.Page
 import tv.arclight.Theater
 import tv.arclight.data.*
@@ -50,12 +54,9 @@ fun Search(vm: Theater, settings: Settings) {
     val keyboard = LocalSoftwareKeyboardController.current
     val filter = vm.searchFilter
     var listOpen by remember { mutableStateOf(false) }
-    val sources = remember(state.results) { state.results.groupingBy { it.siteKey }.eachCount() }
-    val activeNumber = remember(filter, sources) { sources.keys.indexOf(filter) + 1 }
-    val filterName = if (activeNumber == 0) "全部片源" else "片源 $activeNumber"
-    val results = remember(filter, state.results) {
-        if (filter.isBlank()) state.results else state.results.filter { it.siteKey == filter }
-    }
+    val sources = remember(state.results) { state.results.groupBy { it.siteKey } }
+    val activeSource = sources[filter]?.firstOrNull()?.siteName
+    val results = if (filter.isBlank()) state.results else sources[filter].orEmpty()
     val selected = results.indexOfFirst { it.key == vm.selectedResult }
     val initial = remember { selected.coerceAtLeast(0) }
     val focus = rememberInitialFocus(siteCount > 0)
@@ -75,7 +76,7 @@ fun Search(vm: Theater, settings: Settings) {
                 vm.resetSearch()
                 box.requestFocus()
             }
-            if (sources.isNotEmpty()) Action(filterName, Mark.TUNE,
+            if (sources.isNotEmpty()) Action(activeSource ?: "全部片源", Mark.TUNE,
                 modifier = Modifier.widthIn(max = 183.dp).upToTabs(), chosen = filter.isNotBlank(),
                 keepLabel = !layout.narrow, iconOnly = layout.narrow) { listOpen = true }
         }
@@ -86,7 +87,7 @@ fun Search(vm: Theater, settings: Settings) {
         } else {
             Row(Modifier.height(if (layout.short) 40.dp else 57.dp).fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val heading = if (layout.narrow && activeNumber != 0) filterName else "“${state.query}”"
+                val heading = if (layout.narrow && activeSource != null) activeSource else "“${state.query}”"
                 Label(heading, if (layout.narrow) 16 else 19, bold = true, modifier = Modifier.weight(1f))
                 if (state.running) {
                     Label("${state.complete} / ${state.expected} 个片源", 13, Secondary)
@@ -113,8 +114,7 @@ fun Search(vm: Theater, settings: Settings) {
                     LazyVerticalGrid(GridCells.Fixed(layout.posters), state = grid, contentPadding = PaddingValues(6.dp, 8.dp, 6.dp, 30.dp),
                         horizontalArrangement = Arrangement.spacedBy(17.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         items(results, key = { it.key }) { film ->
-                            val info = remember(film, settings.tracks) { vm.listingInfo(film) }
-                            FilmCard(film, info, focus.takeIf { film.key == vm.selectedResult },
+                            FilmCard(vm, film, settings.tracks, focus.takeIf { film.key == vm.selectedResult },
                                 options = { vm.filmOptions(film) }) { vm.details(film) }
                         }
                         if (!state.running && !state.exhausted) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -132,9 +132,10 @@ fun Search(vm: Theater, settings: Settings) {
                 vm.filterBy(""); listOpen = false
             }
             LazyColumn(Modifier.weight(1f, false), contentPadding = PaddingValues(5.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(sources.keys.toList()) { index, key ->
-                    Action("片源 ${index + 1}  ·  ${sources[key]} 条", modifier = Modifier.fillMaxWidth(),
-                        chosen = key == filter, small = true) { vm.filterBy(key); listOpen = false }
+                items(sources.values.toList(), key = { it.first().siteKey }) { films ->
+                    val source = films.first()
+                    Action("${source.siteName}  ·  ${films.size} 条", modifier = Modifier.fillMaxWidth(),
+                        chosen = source.siteKey == filter, small = true) { vm.filterBy(source.siteKey); listOpen = false }
                 }
             }
         }
@@ -143,7 +144,8 @@ fun Search(vm: Theater, settings: Settings) {
 
 @Composable
 private fun FilmCard(
-    film: Film, info: MediaInfo, focus: FocusRequester?, options: () -> List<CardOption>, click: () -> Unit,
+    vm: Theater, film: Film, preferences: TrackPreferences, focus: FocusRequester?,
+    options: () -> List<CardOption>, click: () -> Unit,
 ) {
     Tile(Modifier.fillMaxWidth().focusAt(focus), radius = 12.dp, zoom = 1.065f, options = options, click = click) { focused ->
         HighlightFilm(film, focused)
@@ -156,16 +158,33 @@ private fun FilmCard(
                     modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 6.dp))
                 if (film.kind != "正片") {
                     Box(Modifier.padding(7.dp)) { Chip(film.kind, Warn) }
+                } else Box(Modifier.align(Alignment.TopEnd).padding(7.dp)) {
+                    SearchQuality(vm, film, preferences, focused)
                 }
             }
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Label(film.title, 15, Ink, true)
-                Label(listOf(film.year, info.videoName).filter { it.isNotBlank() }.joinToString(" · "), 12, Secondary)
-                Label(info.textName, 12, Secondary)
-                Label(info.audioName, 12, Secondary)
+                Label(listOf(film.year, film.siteName).filter(String::isNotBlank).joinToString(" · "), 12, Secondary)
             }
         }
     }
+}
+
+@Composable
+private fun SearchQuality(vm: Theater, film: Film, preferences: TrackPreferences, focused: Boolean) {
+    var info by remember(film, preferences) { mutableStateOf(vm.listingInfo(film)) }
+    if (focused && LocalFront.current && preferences.matchesSources && !info.satisfies(preferences)) {
+        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+        if (lifecycle == Lifecycle.State.RESUMED) LaunchedEffect(film, preferences) {
+            // 只对停留的这一张海报补查一次，不给整屏搜索结果排队。
+            delay(600)
+            info = vm.inspectListing(film)
+        }
+    }
+    val matched = preferences.matchesSources && info.satisfies(preferences)
+    val height = info.heights.maxOrNull()
+    if (matched) Chip("符合偏好", Accent)
+    else if (height != null) Chip("${height}p", Ink)
 }
 
 @Composable

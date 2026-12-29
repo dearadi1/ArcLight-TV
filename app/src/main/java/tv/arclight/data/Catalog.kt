@@ -1,5 +1,6 @@
 package tv.arclight.data
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 
@@ -47,6 +48,7 @@ data class Film(
     val sourceMarks: SourceMarks = SourceMarks(),
     val resolution: String = "",
     val subtitle: String = "",
+    val trackHints: String = "",
 ) {
     val key: String = "${siteKey.length}:$siteKey$vodId"
     internal val normalizedTitle by lazy(LazyThreadSafetyMode.PUBLICATION) { normalize(title) }
@@ -69,7 +71,8 @@ data class Film(
 data class Choice(val film: Film, val line: Int, val index: Int) {
     val track get() = film.lines[line]
     val episode get() = track.episodes[index]
-    val caption get() = "${episode.label} · ${advertised().label}"
+    val sourceName get() = listOf(film.siteName, track.name).filter(String::isNotBlank).distinct().joinToString("  ·  ")
+    val caption get() = "$sourceName  ·  ${episode.label}"
 }
 
 object Catalog {
@@ -100,14 +103,36 @@ object Catalog {
                     actors = clean(item.textOrEmpty("vod_actor")).take(240),
                     area = clean(item.textOrEmpty("vod_area")).take(40),
                     lines = lines(item.textOrEmpty("vod_play_from"), item.textOrEmpty("vod_play_url")),
-                    season = season, language = clean(item.textOrEmpty("vod_lang")).take(40),
+                    season = season, language = item.trackField("vod_lang", "vod_language", "vod_audio_lang",
+                        "vod_audio_language", "audio_language", "vod_audio"),
                     backdrop = backdrop,
                     sourceMarks = SourceMarks.read(item),
-                    resolution = item.textOrEmpty("vod_resolution").ifBlank { item.textOrEmpty("vod_quality") }.take(80),
-                    subtitle = item.textOrEmpty("vod_subtitle").take(100),
+                    resolution = item.trackField("vod_resolution", "vod_height", "resolution", "vod_quality", "quality"),
+                    // vod_sub 是影片别名，不能当成字幕语言。
+                    subtitle = item.trackField("vod_subtitle_lang", "vod_subtitle_language", "vod_subtitle",
+                        "vod_subtitles", "subtitle_language", "subtitles"),
+                    trackHints = listOf("vod_version", "vod_state").joinToString(" ") { item.trackField(it) }.trim(),
                     doubanId = item.textOrEmpty("vod_douban_id").takeIf(::validSubjectId).orEmpty()))
             }
         }.distinctBy { it.key }
+    }
+
+    private fun JSONObject.trackField(vararg keys: String): String = keys.firstNotNullOfOrNull { key ->
+        val value = opt(key)
+        val labels = if (value is JSONArray) {
+            (0 until minOf(value.length(), 12)).mapNotNull { trackLabel(value.opt(it)) }.joinToString(" / ")
+        } else trackLabel(value)
+        labels?.take(160)?.takeIf(String::isNotBlank)
+    }.orEmpty()
+
+    private fun trackLabel(value: Any?): String? = when (value) {
+        is JSONObject -> listOf("language", "lang", "label", "name").firstNotNullOfOrNull {
+            (value.opt(it) as? String)?.let(::trackLabel)
+        }
+        is String, is Number -> clean(value.toString().take(160)).takeUnless {
+            it.isBlank() || "://" in it || it.lowercase() in setOf("未知", "暂无", "不详", "und", "null", "0")
+        }
+        else -> null
     }
 
     private fun clean(text: String): String = spaces.replace(tags.replace(text, "")

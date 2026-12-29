@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeout
 import tv.arclight.ArcLightApp
 import tv.arclight.data.Choice
 import tv.arclight.playback.TrackSummary
+import tv.arclight.playback.byTrackName
 import tv.arclight.playback.mediaItem
 import tv.arclight.playback.online
 import java.io.IOException
@@ -29,9 +30,10 @@ private fun Tracks.requireDownloadable() {
     }
 }
 
-private fun DownloadHelper.selectedTracks() = TrackSummary().apply {
+private fun DownloadHelper.selectedTracks(quality: Quality, parameters: TrackSelectionParameters) = TrackSummary().apply {
     require(periodCount > 0)
     for (period in 0 until periodCount) {
+        parameters.byTrackName(getTracks(period), quality.audio, quality.text)?.let { replaceTrackSelections(period, it) }
         val tracks = getTracks(period)
         tracks.requireDownloadable()
         add(tracks, selectedOnly = true)
@@ -59,9 +61,10 @@ suspend fun ArcLightApp.prepareDownload(choice: Choice, quality: Quality): Downl
             return@withContext DownloadRequest.Builder(meta.downloadId, config.uri)
                 .setData(meta.toBytes()).build()
         }
+        val parameters = quality.parameters()
         val helper = DownloadHelper.Factory().setDataSourceFactory(online(meta.site))
             .setRenderersFactory(DefaultRenderersFactory(this@prepareDownload).setEnableDecoderFallback(true))
-            .setTrackSelectionParameters(quality.parameters()).create(item)
+            .setTrackSelectionParameters(parameters).create(item)
         try {
             withTimeout(35_000) {
                 suspendCancellableCoroutine { continuation ->
@@ -76,7 +79,7 @@ suspend fun ArcLightApp.prepareDownload(choice: Choice, quality: Quality): Downl
                     })
                 }
             }
-            val selected = meta.copy(selectedTracks = helper.selectedTracks())
+            val selected = meta.copy(selectedTracks = helper.selectedTracks(quality, parameters))
             helper.getDownloadRequest(meta.downloadId, selected.toBytes())
         } finally {
             helper.release()

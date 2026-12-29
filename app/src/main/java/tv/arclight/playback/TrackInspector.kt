@@ -3,23 +3,13 @@ package tv.arclight.playback
 import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
-import androidx.media3.datasource.DataSource
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.TrackGroupArray
-import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
-import androidx.media3.inspector.MetadataRetriever
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import tv.arclight.ArcLightApp
 import tv.arclight.data.*
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 internal fun TrackSelectionParameters.preferred(tracks: TrackPreferences): TrackSelectionParameters {
     val builder = buildUpon().clearOverrides()
@@ -29,6 +19,44 @@ internal fun TrackSelectionParameters.preferred(tracks: TrackPreferences): Track
     if (tracks.text == SUBTITLES_OFF) builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
     else if (tracks.text.isNotEmpty()) builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         .setPreferredTextLanguage(tracks.text)
+    return builder.build()
+}
+
+private fun Format.languageCodes(type: Int): Set<String> {
+    val code = language.orEmpty().substringBefore('-').lowercase()
+    if (code.length in 2..3 && code != "und" && code.all { it in 'a'..'z' }) {
+        return languages(code).ifEmpty { setOf(code) }
+    }
+    return labels.flatMapTo(linkedSetOf()) { trackLanguages(it.value, type == C.TRACK_TYPE_TEXT) }
+}
+
+private fun Tracks.namedTrack(type: Int, wanted: String): TrackSelectionOverride? {
+    if (wanted !in languageNames) return null
+    var candidate: TrackSelectionOverride? = null
+    for (group in groups) {
+        if (group.type != type) continue
+        for (index in 0 until group.length) {
+            if (!group.isTrackSupported(index)) continue
+            val format = group.getTrackFormat(index)
+            if (wanted !in format.languageCodes(type)) continue
+            // 有明确语言代码时由 Media3 处理码率、声道等条件，不强制选中某个版本。
+            if (group.isTrackSelected(index) || !format.language.isNullOrBlank() && format.language != "und") return null
+            if (candidate == null) candidate = TrackSelectionOverride(group.mediaTrackGroup, index)
+        }
+    }
+    return candidate
+}
+
+// 只写 NAME 的字幕不会因偏好语言而自动启用。播放和下载共用回退规则，尊重手选和关闭字幕。
+internal fun TrackSelectionParameters.byTrackName(tracks: Tracks, audio: String, text: String): TrackSelectionParameters? {
+    fun match(type: Int, code: String) = if (type in disabledTrackTypes || overrides.values.any { it.type == type }) null
+        else tracks.namedTrack(type, code)
+    val sound = match(C.TRACK_TYPE_AUDIO, audio)
+    val subtitles = match(C.TRACK_TYPE_TEXT, text)
+    if (sound == null && subtitles == null) return null
+    val builder = buildUpon()
+    sound?.let(builder::setOverrideForType)
+    subtitles?.let(builder::setOverrideForType)
     return builder.build()
 }
 
@@ -49,18 +77,12 @@ internal class TrackSummary {
     fun add(type: Int, format: Format) {
         when (type) {
             C.TRACK_TYPE_VIDEO -> if (format.height > 0) heights.add(format.height)
-            C.TRACK_TYPE_AUDIO -> audio += format.languageCodes()
+            C.TRACK_TYPE_AUDIO -> audio += format.languageCodes(type)
             C.TRACK_TYPE_TEXT -> {
                 hasText = true
-                subtitles += format.languageCodes()
+                subtitles += format.languageCodes(type)
             }
         }
-    }
-
-    private fun Format.languageCodes(): Set<String> {
-        val code = language.orEmpty().substringBefore('-').lowercase()
-        return languages(code).ifEmpty { languages(label.orEmpty()) }
-            .ifEmpty { if (code.length in 2..3 && code != "und" && code.all { it in 'a'..'z' }) setOf(code) else emptySet() }
     }
 
     fun build() = MediaInfo(heights, subtitles, audio, !hasText)
@@ -72,71 +94,14 @@ internal fun Tracks.mediaInfo(selectedOnly: Boolean = false): MediaInfo {
     return summary.build()
 }
 
-private fun TrackGroupArray.mediaInfo(): MediaInfo {
-    val summary = TrackSummary()
-    for (index in 0 until length) {
-        val group = get(index)
-        for (track in 0 until group.length) summary.add(group.type, group.getFormat(track))
-    }
-    return summary.build()
-}
-
-private const val PROBE_TIMEOUT = 2_500L
-
-// 服务器忽略非零 Range 时，Media3 会在 open 内顺序跳过前面的文件内容，绕过读取额度。
-internal fun OkHttpClient.forProbe() = newBuilder()
-    .callTimeout(PROBE_TIMEOUT, TimeUnit.MILLISECONDS)
-    .addNetworkInterceptor { chain ->
-        val request = chain.request()
-        val range = request.header("Range")
-        val response = chain.proceed(request)
-        if (response.code == 200 && range != null && !range.startsWith("bytes=0-")) {
-            response.close()
-            throw IOException("媒体探测不支持顺序跳过数据")
-        }
-        response
-    }.build()
-
-// 清单、初始化分片和探测到的媒体字节共用额度，避免为了显示规格而下载整部影片。
-private class ProbeSource(private val upstream: DataSource.Factory) : DataSource.Factory {
-    private val remaining = AtomicInteger(512 * 1024)
-    override fun createDataSource(): DataSource {
-        val source = upstream.createDataSource()
-        return object : DataSource by source {
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                if (length == 0) return 0
-                // 多条音视频轨道能并发读取，先预留额度，短读时再退还。
-                val previous = remaining.getAndUpdate { (it - length).coerceAtLeast(0) }
-                val limit = minOf(previous, length)
-                if (limit <= 0) throw IOException("媒体探测已达读取上限")
-                val count = source.read(buffer, offset, limit)
-                if (count < limit) remaining.addAndGet(limit - count.coerceAtLeast(0))
-                return count
-            }
-        }
-    }
-}
-
-private suspend fun ArcLightApp.probe(choice: Choice): MediaInfo {
-    val source = DefaultMediaSourceFactory(ProbeSource(online(choice.film.siteKey, probe = true)))
-        .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(0))
-    val reader = MetadataRetriever.Builder(this, choice.mediaItem()).setMediaSourceFactory(source).build()
-    return reader.use {
-        val result = it.retrieveTrackGroups()
-        val groups = suspendCancellableCoroutine<TrackGroupArray> { continuation ->
-            continuation.invokeOnCancellation { result.cancel(true) }
-            result.addListener({
-                if (continuation.isActive) continuation.resumeWith(runCatching { result.get() })
-            }, { command -> command.run() })
-        }
-        groups.mediaInfo()
-    }
-}
+internal fun MediaInfo.withVideoHeight(height: Int) =
+    if (heights.isEmpty() && height > 0) copy(heights = setOf(height)) else this
 
 internal class TrackInspector(private val app: ArcLightApp) {
     private data class Key(val site: Site, val url: String)
     private data class Entry(val info: MediaInfo?, val expires: Long)
     private val cache = linkedMapOf<Key, Entry>()
+    private val pending = mutableMapOf<Key, MediaProbe>()
     private val locks = KeyedLock<Key>()
     private val slots = Semaphore(if (app.profile.limited) 1 else 2)
 
@@ -151,22 +116,37 @@ internal class TrackInspector(private val app: ArcLightApp) {
         if (cache.size > 96) cache.remove(cache.keys.first())
     }
 
-    fun remember(choice: Choice, tracks: Tracks) {
+    fun remember(choice: Choice, tracks: Tracks, height: Int = 0) {
         if (tracks.groups.isEmpty()) return
-        key(choice)?.let { publish(it, tracks.mediaInfo()) }
+        val key = key(choice) ?: return
+        val measured = tracks.mediaInfo().withVideoHeight(height)
+        // 播放器只报告默认轨、或尚未解出画面时，保留探测到的规格。
+        publish(key, cached(key)?.info?.let(measured::withFallback) ?: measured)
     }
 
-    fun known(choice: Choice) = key(choice)?.let(::cached)?.info?.withFallback(choice.advertised())
-        ?: choice.advertised()
+    fun known(choice: Choice): MediaInfo {
+        val info = key(choice)?.let { cached(it)?.info ?: pending[it]?.master }
+        val advertised = choice.advertised()
+        return info?.withFallback(advertised) ?: advertised
+    }
+
+    private suspend fun probe(choice: Choice, key: Key) {
+        val reader = MediaProbe(app, choice)
+        pending[key] = reader
+        try {
+            val info = reader.read()
+            if (cached(key) == null && key(choice) == key) publish(key, info)
+        } finally {
+            pending.remove(key)
+        }
+    }
 
     suspend fun inspect(choice: Choice): MediaInfo {
         val key = key(choice) ?: return choice.advertised()
         if (!app.online) return known(choice)
         return locks.run(key) {
             if (cached(key) == null) slots.withPermit {
-                if (key(choice) != key) return@withPermit
-                val info = withTimeoutOrNull(PROBE_TIMEOUT) { optional { app.probe(choice) } }
-                if (cached(key) == null && key(choice) == key) publish(key, info)
+                if (key(choice) == key && cached(key) == null) probe(choice, key)
             }
             known(choice)
         }

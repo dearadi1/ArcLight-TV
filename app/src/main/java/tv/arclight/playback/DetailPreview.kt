@@ -30,7 +30,7 @@ internal class DetailPreview(
     private val saved: SavedItem?,
     private val localOnly: Boolean,
     private val position: Long,
-    private val reportTracks: (Tracks) -> Unit = {},
+    private val reportTracks: (Tracks, Int) -> Unit = { _, _ -> },
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val settings = app.sources.state.value
@@ -46,12 +46,16 @@ internal class DetailPreview(
 
     private val listener = object : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
-            if (!finished && tracks.groups.isNotEmpty()) reportTracks(tracks)
+            if (!finished && tracks.groups.isNotEmpty()) reportTracks(tracks, player?.videoSize?.height ?: 0)
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width > 0 && videoSize.height > 0) {
                 ratio?.invoke(videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
+                // 有些 HLS 线路只标编码，首次解码才知道实际高度。
+                player?.currentTracks?.takeIf { !finished && it.groups.isNotEmpty() }?.let {
+                    reportTracks(it, videoSize.height)
+                }
             }
         }
         override fun onPlaybackStateChanged(playbackState: Int) {

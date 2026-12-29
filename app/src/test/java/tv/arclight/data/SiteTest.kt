@@ -129,6 +129,21 @@ class SiteTest {
         }
     }
 
+    @Test fun missingDetailFieldsKeepSearchMetadataAndDetailValuesWin() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val site = Site("a", "样片", server.url("/api"))
+            val network = Network { Settings(listOf(site), allowHttp = true) }
+            val film = Film(site.key, site.name, "1", "海岸", language = "国语", resolution = "720p", subtitle = "英文")
+            val row = """{"vod_id":"1","vod_name":"海岸","vod_height":1080,"vod_play_url":"https://example.invalid/video.mp4"}"""
+            server.enqueue(MockResponse.Builder().body("""{"list":[$row]}""").build())
+            val details = network.details(film)
+            assertEquals(MediaInfo(setOf(1080), setOf("en"), setOf("zh")), details.advertised())
+            assertSame(details, network.details(details))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun fastSourcesAppearFirstAndBadResponsesDoNotCancelOthers() {
         MockWebServer().use { server ->
             server.start()

@@ -227,25 +227,63 @@ class ViewingPreferencesInstrumentedTest {
             lines = listOf(Line("内部线路", episodes)), actors = "合成演员", summary = "信号消失在海岸的另一端。".repeat(120)), 0, 4)
     }
 
-    @Test fun switchingRowsShowTracksAndKeepTheSameEpisodeWithoutProviderNames() {
+    @Test fun switchingRowsShowProviderAndTracksAndKeepTheSameEpisode() {
         assumeTrue(runBlocking { app.sources.state.filterNotNull().first().active.isEmpty() })
         val current = syntheticChoice()
-        val first = current.track.copy(name = "线路甲 720p 日语 中文字幕")
+        val first = current.track.copy(name = "线路甲")
         val second = current.track.copy(name = "线路乙 1080p 英语 无字幕")
-        val choice = current.copy(film = current.film.copy(lines = listOf(first, second)))
+        val choice = current.copy(film = current.film.copy(lines = listOf(first, second),
+            resolution = "720p", language = "日语", subtitle = "中文"))
         var result by mutableStateOf<Pair<Choice, Boolean>?>(null)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.render { vm ->
                 AlternativesSheet(vm, choice, {}) { next, keep -> result = next to keep }
             }
-            await("可选线路") { node("线路 2   ·   1080p") != null }
-            assertNotNull(node("字幕 中文   ·   音轨 日语"))
-            assertNotNull(node("无可选字幕   ·   音轨 英语"))
-            assertNull(node(choice.film.siteName))
-            assertNull(node(first.name))
-            assertNull(node(second.name))
-            tap("线路 2   ·   1080p")
+            val alternative = "样片站点  ·  ${second.name}"
+            await("带站名的线路") { node(alternative) != null }
+            assertNotNull(node("样片站点  ·  ${first.name}"))
+            assertNotNull(node("720p · 字幕 中文 · 音轨 日语"))
+            assertNull(node("1080p · 无可选字幕 · 音轨 英语"))
+            tap(alternative)
             await("切换并保留进度") { result == (choice.copy(line = 1) to true) }
+        }
+    }
+
+    @Test fun searchShowsSiteNamesAndOnlyProbesTheFocusedResult() = runBlocking<Unit> {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
+        val original = app.sources.state.filterNotNull().first()
+        assumeTrue(!original.canUndo && original.sites.all { it.api.host == "127.0.0.1" })
+        val demo = app.network.importFrom("http://127.0.0.1:18758/sources.json", true)
+        val target = TrackPreferences(720, "en", "zh")
+        try {
+            app.sources.replace(demo, true)
+            app.sources.tracks(target)
+            withTimeout(5_000) { app.sources.state.filterNotNull().first { it.active.size == 2 && it.tracks == target } }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val vm = ViewModelProvider(activity)[Theater::class.java]
+                    vm.open(Page.SEARCH)
+                    vm.query = "轨道选择"
+                    vm.find()
+                }
+                await("两个站点的搜索结果") { node("2026 · 样片一号") != null && node("2026 · 样片二号") != null }
+                tap("全部片源")
+                await("片源名和数量") { node("样片一号  ·  1 条") != null }
+                tap("样片二号  ·  1 条")
+                await("筛选结果") { node("样片二号") != null && node("2026 · 样片一号") == null }
+                key(KeyEvent.KEYCODE_DPAD_DOWN)
+                await("焦点探测") { node("360p") != null }
+                scenario.onActivity { activity ->
+                    val vm = ViewModelProvider(activity)[Theater::class.java]
+                    val rows = vm.search.results.associateBy { it.siteName }
+                    assertTrue(vm.listingInfo(rows.getValue("样片一号")).heights.isEmpty())
+                    assertEquals(setOf(360), vm.listingInfo(rows.getValue("样片二号")).heights)
+                }
+            }
+        } finally {
+            app.sources.undo()
+            app.sources.tracks(original.tracks)
+            withTimeout(5_000) { app.sources.state.filterNotNull().first { it == original } }
         }
     }
 

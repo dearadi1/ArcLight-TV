@@ -9,6 +9,7 @@ import tv.arclight.Theater
 import tv.arclight.data.Matching
 import tv.arclight.data.SkipPart
 import tv.arclight.data.favoriteFor
+import tv.arclight.data.lineLabel
 import tv.arclight.download.playbackCopy
 import tv.arclight.playback.Playback
 import tv.arclight.playback.alternatives
@@ -40,8 +41,10 @@ internal class RemotePlayer(private val vm: Theater) {
         val key = catalog.current(film)
         return json(
             "pid" to id(c), "key" to key, "title" to film.title.display(),
+            "source" to (if (c.saved != null) "本地" else film.siteName.display()),
+            "line" to (c.saved?.meta?.line ?: choice.track.name).display(),
             "specs" to c.playingLabel.display(), "subtitle" to c.playingSubtitles.display(),
-            "audio" to c.selectedInfo.audioName.display(), "episode" to choice.episode.label.display(),
+            "audio" to c.playingAudio.display(), "episode" to choice.episode.label.display(),
             "index" to choice.index, "count" to choice.track.episodes.size,
             "seriesFirst" to c.seriesFirst, "after" to c.afterEpisode.name,
             "nextEpisode" to c.usableNext()?.episode?.label?.display(),
@@ -109,9 +112,9 @@ internal class RemotePlayer(private val vm: Theater) {
                 checkCurrent()
                 val options = Matching.candidates(base, films, emptySet()).take(64)
                 catalog.switching = base to options
-                return json("items" to options.indices.array { index ->
-                    val option = options[index]
-                    "线路 ${index + 1} · ${option.episode.label} · ${vm.inspector.known(option).label}".display()
+                return json("items" to options.array { option ->
+                    listOf(option.caption, vm.inspector.known(option).lineLabel(option.track.name))
+                        .filter(String::isNotBlank).joinToString(" · ").display()
                 })
             }
             "switch" -> {

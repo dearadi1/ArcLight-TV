@@ -72,9 +72,12 @@ internal fun List<SavedItem>.playbackCopy(choice: Choice) = playbackCopy(choice.
 // A paused, missing or failed copy still rules out silently starting an online
 // preview. Explicit playback keeps its normal controls and source selection.
 internal fun List<SavedItem>.previewCopy(choice: Choice, active: SavedItem? = playbackCopy(choice)): SavedItem? =
-    active ?: firstOrNull {
-        it.meta.downloadRank(choice.film, choice.track.name, choice.episode.label, completed = false) != null
-    }
+    active ?: lineCopy(choice)
+
+// 其他片源的同集副本可以用来续播，但它的画质和语言不能用来描述当前线路。
+internal fun List<SavedItem>.lineCopy(choice: Choice) = firstOrNull {
+    it.meta.downloadRank(choice.film, choice.track.name, choice.episode.label, completed = false) != null
+}
 
 /** Build the library's first frame entirely from disk. Preserve the bookmark key and label so
  * playing a copy from another source resumes the right position without splitting the history. */

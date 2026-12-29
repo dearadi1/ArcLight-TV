@@ -115,7 +115,93 @@ class TrackSelectionInstrumentedTest {
         checkPlayback(vm, choice)
     }
 
-    @Test fun inspectSelectPlayAndDownloadUsingDevicePreferences() = runBlocking<Unit> {
+    @Test fun inspectSelectPlayAndDownloadUsingDevicePreferences() = withFixtures { vm, film ->
+        checkSelection(vm, film)
+    }
+
+    @Test fun namesWithoutLanguageTagsGuidePlaybackAndDownload() = withFixtures { vm, film ->
+        val episode = Episode("正片", "$base/probe/names.m3u8?test=${film.vodId}")
+        val choice = Choice(film.copy(lines = listOf(Line("轨道名称", listOf(episode)))), 0, 0)
+        assertTrue(vm.inspector.inspect(choice).satisfies(tracks))
+        val expected = MediaInfo(setOf(720), setOf("zh"), setOf("en"))
+        val request = app.prepareDownload(choice, Quality.from(tracks))
+        assertEquals(expected, OfflineMeta.parse(request.data).selectedTracks)
+        val off = app.prepareDownload(choice, Quality(720, "zh", ""))
+        assertEquals(MediaInfo(setOf(720), audio = setOf("zh"), noSubtitles = true),
+            OfflineMeta.parse(off.data).selectedTracks)
+        checkOffline(vm, choice, request)
+        coroutineScope {
+            val playback = Playback(vm, Viewing(choice), this)
+            try {
+                playback.start()
+                playback.ready()
+                assertEquals(expected, playback.selectedInfo)
+                playback.selectTrack(C.TRACK_TYPE_TEXT, null, 0)
+                val sound = playback.tracks.groups.first { it.type == C.TRACK_TYPE_AUDIO &&
+                    it.getTrackFormat(0).label == "Mandarin" }
+                playback.selectTrack(C.TRACK_TYPE_AUDIO, sound, 0)
+                withTimeout(4_000) {
+                    while (playback.selectedInfo.audio != setOf("zh") || !playback.selectedInfo.noSubtitles) delay(40)
+                }
+                assertEquals("字幕关闭", playback.playingSubtitles)
+                assertEquals("音轨 中文", playback.playingAudio)
+            } finally {
+                playback.release()
+            }
+        }
+    }
+
+    @Test fun singleUntaggedAudioShowsOnlyAnUnambiguousCatalogLanguage() = withFixtures { vm, film ->
+        suspend fun verify(language: String, expected: String) = coroutineScope {
+            val choice = Choice(film.copy(language = language), 0, 0)
+            val playback = Playback(vm, Viewing(choice), this)
+            try {
+                playback.start()
+                playback.ready()
+                assertTrue(playback.selectedInfo.audio.isEmpty())
+                assertEquals(expected, playback.playingAudio)
+            } finally {
+                playback.release()
+            }
+        }
+        verify("日语", "音轨 日语（片源标注）")
+        verify("日语/英语", "音轨 未标注")
+    }
+
+    @Test fun searchWithoutPlayUrlsCanInspectOneDetail() = withFixtures { vm, film ->
+        val listing = film.copy(title = "轨道选择", vodId = "tracks", lines = emptyList())
+        val actual = vm.inspectListing(listing)
+        assertEquals(MediaInfo(setOf(360), setOf("zh"), setOf("zh", "en")), actual)
+        assertEquals(actual, vm.listingInfo(app.network.details(listing)))
+    }
+
+    @Test fun selectionUsesMasterBeforeSlowChildPlaylistReturns() = withFixtures { vm, film ->
+        fun line(name: String, path: String) =
+            Line(name, listOf(Episode("第1集", "$base/probe/$path.m3u8?test=${film.vodId}")))
+        val candidate = film.copy(lines = listOf(line("标清 360p", "missing"), line("高清", "slow")))
+        val selected = withTimeout(2_400) { vm.preferredChoice(candidate, null) }
+        assertEquals(1, selected.line)
+    }
+
+    @Test fun partialPlaylistsAndMediaHeadersRecoverMissingMetadata() = withFixtures { vm, film ->
+        suspend fun inspect(path: String): MediaInfo {
+            val episode = Episode("正片", "$base/$path?test=${film.vodId}")
+            val candidate = film.copy(language = "日语", lines = listOf(Line("直连", listOf(episode))))
+            val choice = Choice(candidate, 0, 0)
+            val info = vm.inspector.inspect(choice)
+            assertEquals(info, vm.inspector.known(choice))
+            return info
+        }
+        assertEquals(MediaInfo(setOf(1080), setOf("zh"), setOf("en")), inspect("probe/master.m3u8"))
+        assertEquals(MediaInfo(setOf(720), audio = setOf("ja")), inspect("probe/partial.m3u8"))
+        for (path in listOf("clip/index.m3u8", "probe/header.m3u8", "index.mpd", "short.mp4")) {
+            val info = inspect(path)
+            assertEquals(path, setOf(360), info.heights)
+            assertEquals(path, setOf("ja"), info.audio)
+        }
+    }
+
+    private fun withFixtures(check: suspend (Theater, Film) -> Unit) = runBlocking<Unit> {
         assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
         val original = app.sources.state.filterNotNull().first()
         assumeTrue(!original.canUndo && original.sites.all { it.api.host == "127.0.0.1" })
@@ -131,7 +217,7 @@ class TrackSelectionInstrumentedTest {
                     vm = ViewModelProvider(it)[Theater::class.java]
                     vm.open(Page.SITES)
                 }
-                checkSelection(vm, film)
+                withContext(Dispatchers.Main) { check(vm, film) }
             }
         } finally {
             app.sources.undo()

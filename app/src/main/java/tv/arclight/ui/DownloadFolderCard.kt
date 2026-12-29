@@ -100,7 +100,7 @@ internal fun DownloadFolderCard(
     val queued = rows.firstOrNull { it.state == Download.STATE_QUEUED }
     val current = active ?: issue ?: queued ?: paused ?: rows.firstOrNull { it.busy }
     val detail = listOfNotNull(
-        folder.year.takeIf { it.isNotBlank() },
+        folder.year.ifBlank { rows.first().meta.source }.takeIf(String::isNotBlank),
         if (completed != total && total > 1) "已下载 $completed/$total" else null,
         bytes(rows.sumOf { it.bytes }),
     ).joinToString("  ·  ")
