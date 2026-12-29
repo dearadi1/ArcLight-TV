@@ -5,6 +5,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -28,12 +29,13 @@ class UpdatePackagesTest {
     private val partial get() = File(folder.root, "${asset.name}.part")
     private val ready get() = File(folder.root, "ready/${asset.name}.apk")
     private var freeBytes = Long.MAX_VALUE
+    private var now = 1_800_000_000_000L
     private val transfer by lazy {
         UpdateTransfer(OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val local = server.url(request.url.encodedPath)
             chain.proceed(request.newBuilder().url(local).build())
-        }.build()) { freeBytes }
+        }.build(), now = { now }) { freeBytes }
     }
     private var inspections = 0
     private val packages by lazy {
@@ -65,6 +67,152 @@ class UpdatePackagesTest {
     }
 
     private val latestJson = """{"tag_name":"v1.2.3","html_url":"${release.page}","draft":false,"prerelease":false}"""
+    private val withAsset = """
+        ${latestJson.dropLast(1)},"assets":[{"id":42,"name":"ArcLight-TV-v1.2.3.apk","state":"uploaded",
+        "url":"$API_RELEASES/assets/42","browser_download_url":"${asset.url}",
+        "digest":"sha256:$digest","size":${body.length}}]}
+    """.trimIndent()
+
+    @Test fun apiAcceptsOnlyTheExactUploadedArtifactAndDigest() {
+        val fromApi = requireNotNull(ReleaseAsset.fromApi(release, JSONObject(withAsset)))
+        assertEquals(asset.name, fromApi.name)
+        assertEquals(42L, fromApi.apiId)
+        assertEquals(body.length.toLong(), fromApi.size)
+        for (invalid in listOf(
+            withAsset.replace("draft\":false", "draft\":true"),
+            withAsset.replace("prerelease\":false", "prerelease\":true"),
+            withAsset.replace("v1.2.3", "v1.2.4"), withAsset.replace("uploaded", "pending"),
+            withAsset.replace("ArcLight-TV-v1.2.3.apk", "test.apk"),
+            withAsset.replace(asset.url, "https://example.org/ArcLight-TV-v1.2.3.apk"),
+            withAsset.replace("$API_RELEASES/assets/42", "$API_RELEASES/assets/41"),
+            withAsset.replace("api.github.com", "api.github.com.example.org"),
+            withAsset.replace("sha256:$digest", "sha256:short"),
+            withAsset.replace("sha256:$digest", "sha256:${digest}0"),
+            withAsset.replace("\"size\":${body.length}", "\"size\":${MAX_APK_BYTES + 1}"),
+        )) assertNull(ReleaseAsset.fromApi(release, JSONObject(invalid)))
+    }
+
+    @Test fun apiLatestReusesItsAssetAndRetainsTheWebPartialAcrossRedirects() = runBlocking {
+        respond("web unavailable")
+        respond(withAsset)
+        assertEquals(release, transfer.latest())
+        partial.writeText(body.take(4))
+        redirect("https://release-assets.githubusercontent.com/file")
+        redirect("https://objects.githubusercontent.com/second")
+        server.enqueue(MockResponse.Builder().code(206)
+            .addHeader("Content-Range", "bytes 4-${body.lastIndex}/${body.length}")
+            .chunkedBody(body.drop(4), 2).build())
+        packages.prepare(release) {}
+        assertEquals(body, ready.readText())
+        assertEquals(5, server.requestCount)
+        repeat(2) { server.takeRequest() }
+        for (path in listOf("/repos/dearadi1/ArcLight-TV/releases/assets/42", "/file", "/second")) {
+            val request = server.takeRequest()
+            assertEquals(path, request.url.encodedPath)
+            assertEquals("bytes=4-", request.headers["Range"])
+            assertEquals("application/octet-stream", request.headers["Accept"])
+            assertTrue(request.headers["User-Agent"].orEmpty().startsWith("ArcLight-TV/"))
+            assertNull(request.headers["Authorization"])
+            assertNull(request.headers["Cookie"])
+        }
+    }
+
+    @Test fun unavailableAssetListFallsBackToTagAndStreamsAnApiResponse() = runBlocking {
+        server.enqueue(MockResponse.Builder().code(503).build())
+        respond(withAsset)
+        server.enqueue(MockResponse.Builder().chunkedBody(body, 2).build())
+        packages.prepare(release) {}
+        assertEquals(body, ready.readText())
+        server.takeRequest()
+        val metadata = server.takeRequest()
+        assertEquals("/repos/dearadi1/ArcLight-TV/releases/tags/v1.2.3", metadata.url.encodedPath)
+        assertEquals("application/vnd.github+json", metadata.headers["Accept"])
+        assertEquals("/repos/dearadi1/ArcLight-TV/releases/assets/42", server.takeRequest().url.encodedPath)
+    }
+
+    @Test fun noLengthStillRequiresSpaceAndAnExactDigest() = runBlocking {
+        freeBytes = 32L * 1024 * 1024 + 2
+        server.enqueue(MockResponse.Builder().chunkedBody(body, 3).build())
+        expectFailure { transfer.download(asset, partial) {} }
+        freeBytes = Long.MAX_VALUE
+        respond(html)
+        server.enqueue(MockResponse.Builder().chunkedBody("wrong", 2).build())
+        expectFailure { packages.prepare(release) {} }
+        assertFalse(partial.exists())
+        assertEquals(0, inspections)
+        respond(html)
+        server.enqueue(MockResponse.Builder().chunkedBody(body, 3).build())
+        packages.prepare(release) {}
+        assertEquals(body, ready.readText())
+    }
+
+    @Test fun aShortApiStreamGetsOneAutomaticRangeRetry() = runBlocking {
+        respond("layout changed")
+        respond(withAsset)
+        server.enqueue(MockResponse.Builder().chunkedBody(body.take(5), 2).build())
+        server.enqueue(MockResponse.Builder().code(206)
+            .addHeader("Content-Range", "bytes 5-${body.lastIndex}/${body.length}").body(body.drop(5)).build())
+        packages.prepare(release) {}
+        assertEquals(body, ready.readText())
+        assertEquals(4, server.requestCount)
+        repeat(3) { server.takeRequest() }
+        assertEquals("bytes=5-", server.takeRequest().headers["Range"])
+    }
+
+    @Test fun webDownloadFailureCanUseApiOnlyWithTheSameDigest() = runBlocking {
+        partial.writeText(body.take(4))
+        respond(html)
+        server.enqueue(MockResponse.Builder().code(502).build())
+        respond(withAsset.replace(digest, "b".repeat(64)))
+        expectFailure { packages.prepare(release) {} }
+        assertEquals(3, server.requestCount)
+        assertEquals(body.take(4), partial.readText())
+        respond(html)
+        server.enqueue(MockResponse.Builder().code(503).build())
+        respond(withAsset)
+        respond(body)
+        packages.prepare(release) {}
+        assertEquals(body, ready.readText())
+        assertEquals(7, server.requestCount)
+    }
+
+    @Test fun apiRedirectCannotLeakARequestToAnUntrustedHostOrExceedTwoHops() = runBlocking {
+        val api = requireNotNull(ReleaseAsset.fromApi(release, JSONObject(withAsset)))
+        redirect("https://release-assets.githubusercontent.com/file")
+        redirect("https://example.org/file")
+        expectFailure { transfer.download(api, partial) {} }
+        assertEquals(2, server.requestCount)
+        repeat(3) { redirect("https://objects.githubusercontent.com/file") }
+        expectFailure { transfer.download(api, partial) {} }
+        assertEquals(5, server.requestCount)
+        assertFalse(partial.exists())
+    }
+
+    @Test fun rateLimitHoldsOffManualRetryUntilServerDeadline() = runBlocking {
+        for (code in listOf(403, 429)) {
+            val refused = MockResponse.Builder().code(code)
+            if (code == 429) refused.addHeader("Retry-After", "120")
+            else refused.addHeader("X-RateLimit-Remaining", "0").addHeader("X-RateLimit-Reset", now / 1000 + 120)
+            val before = server.requestCount
+            server.enqueue(refused.build())
+            repeat(2) {
+                try {
+                    packages.prepare(release, manual = true) {}
+                    fail("应遵守 GitHub 限流")
+                } catch (error: UpdateProblem) {
+                    assertTrue(error.temporary)
+                    assertTrue(error.message.orEmpty().contains("请求受限"))
+                }
+                now += 60_000
+            }
+            assertEquals(before + 1, server.requestCount)
+            assertFalse(partial.exists())
+        }
+        respond(html)
+        respond(body)
+        packages.prepare(release, manual = true) {}
+        assertEquals(body, ready.readText())
+    }
 
     @Test fun latestUsesFreshGetWithoutFollowingTheRedirect() = runBlocking {
         redirect(release.page)

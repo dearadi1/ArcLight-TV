@@ -4,6 +4,7 @@
     <!-- Android 7.0 缺少 ISRG Root X1，只为发版页和允许的附件域名补齐公开根证书。 -->
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">api.github.com</domain>
         <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
         <domain includeSubdomains="false">objects.githubusercontent.com</domain>
         <domain includeSubdomains="false">github-releases.githubusercontent.com</domain>
