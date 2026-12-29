@@ -115,7 +115,7 @@ internal class RemoteWire(
     private suspend fun resource(call: ApplicationCall, file: String, type: ContentType) {
         if (!allowed(call, false)) return call.respond(HttpStatusCode.Forbidden)
         call.response.header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-            "img-src 'self' blob:; connect-src 'self' ws://${ip}:${port}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            "img-src 'self' blob: $posterOrigins; connect-src 'self' ws://${ip}:${port}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         call.response.header("X-Content-Type-Options", "nosniff")
         call.response.header("Referrer-Policy", "no-referrer")
         call.response.header(HttpHeaders.CacheControl, "no-store")

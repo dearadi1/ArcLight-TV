@@ -82,6 +82,25 @@ let state, tab = 0, overlay = '', sheetPid, focusBefore, lastWarning = 0
 let toastTimer, previewUrl, file, preview, selection, query = '', term = '', chart = '', library = 'history'
 let setting = null
 let editing = false, selected = new Set(), items = new Map(), listPage = 0
+// A bounded in-memory window of completed pages, scoped to this catalog and role.
+const catalogPages = new Map()
+function catalogPage(section, offset = 0) {
+    const version = section === 'results' ? state.results : state.chartsVersion
+    const key = [state.catalog, section, offset, version, state.manage?.library].join(':')
+    const cached = catalogPages.get(key)
+    if (cached && performance.now() < cached.until) return cached.promise
+    const entry = { until: performance.now() + 30000 }
+    entry.promise = call('list', { section, offset }).then(data => {
+        if (data.running && catalogPages.get(key) === entry) catalogPages.delete(key)
+        return data
+    }, error => {
+        if (catalogPages.get(key) === entry) catalogPages.delete(key)
+        throw error
+    })
+    catalogPages.set(key, entry)
+    if (catalogPages.size > 6) catalogPages.delete(catalogPages.keys().next().value)
+    return entry.promise
+}
 let pageSerial = 0, sheetSerial = 0, filmSerial = 0, listSerial = 0
 const remote = connectRemote(update, disconnected)
 const { call, sendFile } = remote
@@ -126,6 +145,7 @@ function resetContent() {
     clearExport()
     remote.cancelPending()
     clearCovers()
+    catalogPages.clear()
     items.clear()
     selected.clear()
     editing = false
@@ -226,8 +246,9 @@ function navigate(index) {
     watchCovers()
 }
 
-// The TV resolves image IDs. Thumbnails contain neither source URLs nor provider headers.
+// Only allowlisted public posters get a direct URL. Private images always use the authenticated ID.
 const covers = new Map(), inFlight = new Set(), queued = new Set()
+const direct = new Set(), slowHosts = new Map()
 let coverEpoch = 0
 const pendingCover = 'img[data-cover]:not([src])'
 const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
@@ -239,7 +260,7 @@ const observer = 'IntersectionObserver' in window ? new IntersectionObserver(ent
     }
     loadCovers()
 }, { rootMargin: '120px' }) : null
-const picture = item => item.image ? `<img class="artwork" data-cover="${esc(item.key)}" alt="" hidden>` : ''
+const picture = item => item.image ? `<img class="artwork" data-cover="${esc(item.key)}" data-public="${esc(item.publicPoster || '')}" referrerpolicy="no-referrer" decoding="async" alt="" hidden>` : ''
 const thumb = item => `<span class="ar-pic">${icon('film',19)}${picture(item)}</span>`
 function watchCovers() {
     observer?.disconnect()
@@ -257,6 +278,8 @@ function clearCovers() {
     covers.forEach(url => URL.revokeObjectURL(url))
     covers.clear()
     inFlight.clear()
+    direct.clear()
+    slowHosts.clear()
     coverEpoch++
 }
 function loadCovers() {
@@ -269,11 +292,44 @@ function loadCovers() {
             observer?.unobserve(img.parentElement)
             img.onload = () => { img.hidden = false }
             img.src = url
-        } else if (!inFlight.has(id) && inFlight.size < 2) {
-            inFlight.add(id)
-            getCover(id, coverEpoch)
+        } else if (!inFlight.has(id) && !direct.has(id)) {
+            // Slow external hosts should never block the projector's private thumbnails.
+            const host = img.dataset.public && new URL(img.dataset.public).host
+            if (host && !(slowHosts.get(host) > performance.now())) {
+                if (direct.size < 3) publicCover(img, id, host, coverEpoch)
+            } else if (inFlight.size < 2) {
+                inFlight.add(id)
+                getCover(id, coverEpoch)
+            }
         }
     }
+}
+function publicCover(img, id, host, epoch) {
+    // Use the actual image element. A second probe would download uncached posters twice.
+    queued.delete(img)
+    observer?.unobserve(img.parentElement)
+    direct.add(id)
+    const timeout = setTimeout(() => {
+        if (epoch === coverEpoch) slowHosts.set(host, performance.now() + 60000)
+        finish(false)
+    }, 4000)
+    function finish(ok) {
+        clearTimeout(timeout)
+        img.onload = img.onerror = null
+        if (epoch !== coverEpoch) return
+        direct.delete(id)
+        if (ok) img.hidden = false
+        else {
+            img.removeAttribute('src')
+            delete img.dataset.public
+            if (img.isConnected) queued.add(img)
+            for (const other of queued) if (other.dataset.cover === id) delete other.dataset.public
+        }
+        loadCovers()
+    }
+    img.onload = () => finish(true)
+    img.onerror = () => finish(false)
+    img.src = img.dataset.public
 }
 async function getCover(id, epoch) {
     let data
@@ -354,7 +410,7 @@ async function suggestions() {
     const container = $('#suggestions')
     if (!container || !state.sites || !state.charts.length) return
     const section = state.charts.includes('MOVIES') ? 'MOVIES' : state.charts[0]
-    const { items } = await call('list', { section })
+    const { items } = await catalogPage(section)
     if (container.isConnected && items.length) {
         container.innerHTML = title(charts[section]) + items.slice(0,3).map(renderRow).join('')
         watchCovers()
@@ -487,7 +543,7 @@ async function refreshList() {
     } else drawEditing()
     if (!results.childElementCount) results.innerHTML = title('正在读取…')
     let data
-    try { data = await call('list', { section, offset: listPage * 30 }) }
+    try { data = await catalogPage(section, listPage * 30) }
     catch (e) {
         if (listSerial === serial) results.innerHTML = empty('off','读取失败',e.message,plain('refresh','重试','ar-alt'))
         return
@@ -523,6 +579,7 @@ async function search(text) {
     const q = text.trim()
     if (!q) return notice('请输入片名')
     await call('search',{ text:q })
+    catalogPages.clear()
     term = query = q
     listPage = 0
     if (tab !== 1 || !$('#query')) navigate(1)
@@ -925,6 +982,7 @@ async function action(raw) {
             return refreshList()
         case 'more':
             await call('search',{next:true})
+            catalogPages.clear()
             return refreshList()
         case 'refresh': return refreshList()
         case 'library':
@@ -952,10 +1010,12 @@ async function action(raw) {
         case 'remove': return confirmRemove()
         case 'confirmRemove':
             await closeAfter(call('remove',{keys:[...selected],history:library === 'history'}),'已更新片库')
+            catalogPages.clear()
             return navigate(2)
         case 'favorite': {
             const value = b === '1'
             await call('favorite',{key:a,value})
+            catalogPages.clear()
             if (items.has(a)) items.get(a).favorite = value
             const button = sheet.querySelector('.heart')
             if (button && items.has(a)) {

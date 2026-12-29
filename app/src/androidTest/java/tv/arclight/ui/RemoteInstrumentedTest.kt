@@ -7,7 +7,10 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -38,6 +41,7 @@ import tv.arclight.data.Wallpaper
 import tv.arclight.remote.RemoteWire
 import tv.arclight.remote.json
 import tv.arclight.remote.secret
+import java.io.ByteArrayInputStream
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -485,6 +489,42 @@ class RemoteInstrumentedTest {
                     expect("search results", "document.querySelectorAll('#rows .ar-item').length === 30")
                     val images = "document.querySelectorAll('#rows img.artwork')"
                     expect("first three decoded posters", "[0,1,2].every(i => $images[i]?.naturalWidth > 0 && $images[i].getBoundingClientRect().width > 0)")
+                    expect("completed search", "!document.querySelector('#filters').textContent.includes('搜索中')")
+                    assertEquals("true", js("catalogPage('results') === catalogPage('results')"))
+                    // Exercise actual browser image loading and CSP without contacting a public CDN.
+                    val requests = LinkedBlockingQueue<WebResourceRequest>()
+                    activity.onActivity {
+                        web.webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                if (request.url.host != "image.tmdb.org") return null
+                                requests.offer(request)
+                                val stream = if (request.url.lastPathSegment == "good.jpg")
+                                    app.resources.openRawResource(tv.arclight.R.drawable.thumb_cinema)
+                                else ByteArrayInputStream(byteArrayOf())
+                                return WebResourceResponse("image/webp", null, stream)
+                            }
+                        }
+                    }
+                    js("""
+                        ['good','bad'].forEach((name, i) => {
+                            const img = $images[i], key = img.dataset.cover
+                            URL.revokeObjectURL(covers.get(key))
+                            covers.delete(key)
+                            img.parentElement.innerHTML = picture({key, image:true,
+                                publicPoster:'https://image.tmdb.org/t/p/w342/'+name+'.jpg'})
+                        })
+                        watchCovers()
+                    """.trimIndent())
+                    expect("direct public image and fallback JPEG", """
+                        $images[0].src.startsWith('https://image.tmdb.org/') && $images[0].naturalWidth > 0 &&
+                        $images[1].src.startsWith('blob:') && $images[1].naturalWidth > 0
+                    """.trimIndent())
+                    assertEquals(2, requests.size)
+                    requests.forEach { request ->
+                        assertTrue(request.requestHeaders.keys.none {
+                            it.lowercase() in setOf("x-session", "x-item", "authorization", "referer")
+                        })
+                    }
                     js("$images[11].parentElement.scrollIntoView()")
                     expect("poster after scrolling", "$images[11].naturalWidth > 0")
                     js("$images[11].closest('button').click()")
