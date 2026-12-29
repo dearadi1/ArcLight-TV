@@ -122,6 +122,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
         private set
     var focusedFolder = ""
     var focusedDownload = ""
+    internal var onlineDownloadFocus = ""
     var historyTab: Boolean? = null
     var searchFilter by mutableStateOf("")
     internal val remote by lazy { tv.arclight.remote.RemoteHub(this, viewModelScope) }
@@ -259,6 +260,7 @@ class Theater(application: Application) : AndroidViewModel(application) {
             downloadFolder = null
             focusedFolder = ""
             focusedDownload = ""
+            onlineDownloadFocus = ""
         }
         if (page == Page.PLAYER) {
             if (section == Page.DETAIL) interruptedDetail?.let { detail = it }
@@ -276,7 +278,10 @@ class Theater(application: Application) : AndroidViewModel(application) {
         downloadFolder = key
     }
 
-    fun leaveFolder() { downloadFolder = null }
+    fun leaveFolder() {
+        downloadFolder = null
+        onlineDownloadFocus = ""
+    }
 
     fun leavePlayer() {
         if (page == Page.PLAYER) open(beforePlayer)

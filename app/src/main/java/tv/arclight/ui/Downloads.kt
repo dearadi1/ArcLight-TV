@@ -231,13 +231,17 @@ private fun EpisodeList(
             ?: rows.firstOrNull { it.canResume && it.bytes > 0 }
             ?: rows.firstOrNull { !it.busy }
     }
-    val stacked = LocalLayout.current.contentWidth < 555.dp
+    val width = LocalLayout.current.contentWidth
+    val stacked = width < 555.dp
+    val separateStatus = width < 360.dp
+    val restoreOnline = remember { vm.onlineDownloadFocus }
     var targetId by remember { mutableStateOf(initial?.request?.id) }
     var revision by remember { mutableIntStateOf(0) }
     val target = rows.indexOfFirst { it.request.id == targetId }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (target - 1).coerceAtLeast(0))
     OnJumpToTop {
         vm.focusedDownload = ""
+        vm.onlineDownloadFocus = ""
         lastRow.value = null
         state.requestScrollToItem(0)
     }
@@ -247,7 +251,9 @@ private fun EpisodeList(
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         itemsIndexed(rows, key = { _, item -> item.request.id }) { i, item ->
             val primary = remember { FocusRequester() }
-            val main = Modifier.focusRequester(primary).focusAt(focus, i == target)
+            val onlineTarget = vm.app.online && revision == 0 && i == target && restoreOnline == item.request.id
+            val main = Modifier.focusRequester(primary).focusAt(focus, i == target && !onlineTarget)
+                .onFocusChanged { if (it.isFocused) vm.onlineDownloadFocus = "" }
                 .focusProperties { left = shortcuts }
             DisposableEffect(primary, item.busy) {
                 onDispose { if (lastRow.value === primary) lastRow.value = null }
@@ -277,13 +283,16 @@ private fun EpisodeList(
                     }
                 }
             }
-            val actions: @Composable RowScope.() -> Unit = {
+            val status: @Composable RowScope.() -> Unit = {
                 if (item.speed > 0) Label("${bytes(item.speed)}/s", if (stacked) 12 else 14, Accent, true)
                 Label(item.status, 14, when {
                     item.completed -> Accent
                     item.damaged || item.state == Download.STATE_FAILED -> Warn
                     else -> Secondary
                 }, true, modifier = if (stacked) Modifier.weight(1f) else Modifier)
+            }
+            val actions: @Composable RowScope.() -> Unit = {
+                if (!separateStatus) status()
                 if (!item.busy) {
                     val (text, icon) = when {
                         item.damaged -> "修复" to Mark.REFRESH
@@ -303,6 +312,13 @@ private fun EpisodeList(
                             else -> vm.offline.pause(item)
                         }
                     }
+                    if (vm.app.online) {
+                        IconAction("查看在线", Mark.GLOBE, Modifier.focusAt(focus, onlineTarget), small = true) {
+                            vm.focusedDownload = item.request.id
+                            vm.onlineDownloadFocus = item.request.id
+                            vm.onlineDetails(item.meta.film(), null, null)
+                        }
+                    }
                     if (item.playable) {
                         IconAction("加入待播列表", Mark.QUEUE, small = true) { vm.addToQueue(item) }
                     }
@@ -318,6 +334,8 @@ private fun EpisodeList(
             if (stacked) {
                 Column(group, verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     description(Modifier.fillMaxWidth())
+                    if (separateStatus) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp), content = status)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp), content = actions)
                 }
