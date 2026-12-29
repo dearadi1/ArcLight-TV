@@ -24,6 +24,8 @@ internal val visitorActions = setOf(
 
 internal class RemoteHub(private val vm: Theater, private val scope: CoroutineScope) : RemoteHost {
     private val app = vm.app
+    private fun posterCache() = PosterCache(if (app.profile.limited) 512 * 1024 else 2 * 1024 * 1024)
+    private var posters = posterCache()
     private val trust by lazy { app.getSharedPreferences("remote-phones", Context.MODE_PRIVATE) }
     private fun trusted(key: String) = trust.getLong(key, 0) > System.currentTimeMillis()
     private fun rememberedSession(key: String, token: String) =
@@ -218,6 +220,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         access.clear()
         clients.values.forEach { it.second.scope.cancel() }
         clients.clear()
+        posters = posterCache()
         devices = emptyList()
         address = ""
         ticket = ""
@@ -253,6 +256,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         if (activeSites == sites) return
         if (activeSites != null) plan.clearQueue()
         activeSites = sites
+        posters = posterCache()
         clients.values.forEach { it.second.scope.cancel() }
         clients.clear()
         playNumber++
@@ -264,7 +268,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         val old = clients[peer]
         if (old != null && old.first == peer.permissions) return old.second
         old?.second?.scope?.cancel()
-        return RemoteCatalog(vm, peer, CoroutineScope(scope.coroutineContext + SupervisorJob(run))).also {
+        return RemoteCatalog(vm, peer, CoroutineScope(scope.coroutineContext + SupervisorJob(run)), posters).also {
             clients[peer] = peer.permissions to it
         }
     }
@@ -414,7 +418,11 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     override suspend fun cover(caller: Caller, id: String, photo: Boolean): ByteArray? {
         caller.check(manager = photo)
         val user = client(caller.peer)
-        if (!photo) return user.cover(id)
+        if (!photo) {
+            val image = user.cover(id)
+            caller.check()
+            return image.takeIf { user === client(caller.peer) }
+        }
         val file = photoFile(id)
         val bytes = user.photo(file)
         return bytes.takeIf { file in vm.settings.wallpaperFiles }
@@ -427,7 +435,12 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
         val user = client(peer)
         when (op) {
             "sync" -> return state(peer)
-            "list" -> return user.list(message)
+            "list" -> {
+                val result = user.list(message)
+                caller.check()
+                requireRemote(user === client(peer), "片源已变化，请重新选择")
+                return result
+            }
             "search" -> user.search(message)
             "play", "detail", "add" -> return prepare(caller, message, user)
             "favorite" -> {

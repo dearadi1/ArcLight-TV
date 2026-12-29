@@ -48,6 +48,7 @@ internal class RemotePlayer(private val vm: Theater) {
             "index" to choice.index, "count" to choice.track.episodes.size,
             "seriesFirst" to c.seriesFirst, "after" to c.afterEpisode.name,
             "nextEpisode" to c.usableNext()?.episode?.label?.display(),
+            "publicPoster" to film.publicPoster(),
             "image" to (film.poster.isNotEmpty() || film.backdrop.isNotEmpty()),
             "favorite" to (manager && vm.library.value.favoriteFor(film) != null),
             "position" to c.progress, "length" to c.length, "buffered" to c.buffered,

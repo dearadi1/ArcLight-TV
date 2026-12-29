@@ -10,6 +10,7 @@ import coil3.size.Precision
 import coil3.size.Scale
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.firstOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import tv.arclight.SearchState
 import tv.arclight.Theater
@@ -70,9 +71,12 @@ internal suspend fun Pick.resolve(vm: Theater, personal: Boolean): Selection {
     return Selection(choice, saved?.positionFor(choice, matchedLine = vm.settings.tracks.matchesSources) ?: 0L, false)
 }
 
-/** IDs belong to one browser and one permission level. Neither provider keys, play URLs,
- * raw image addresses nor the TV's search state cross the wire. */
-internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAccess.Peer, val scope: CoroutineScope) {
+/** IDs belong to one browser and one permission level. Only known public poster
+ * formats may bypass the thumbnail endpoint. Provider and playback URLs stay local. */
+internal class RemoteCatalog(
+    private val vm: Theater, private val peer: RemoteAccess.Peer, val scope: CoroutineScope,
+    private val posters: PosterCache,
+) {
     private val app = vm.app
     private val refs = LinkedHashMap<String, Pick>()
     val prefix = secret().take(10)
@@ -108,31 +112,53 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
         return ref(Pick(film.copy(lines = emptyList(), summary = "")))
     }
     fun item(id: String) = refs[id] ?: throw RemoteError("片单已更新，请重新选择")
-    private fun mark(pick: Pick) = if (peer.manager) vm.library.value.firstOrNull { it.key == pick.film.key } else null
     private fun favorite(pick: Pick) = vm.library.value.favoriteFor(pick.film, pick.subject)
 
-    private fun describe(pick: Pick): JSONObject {
-        val f = pick.film
-        val mark = mark(pick)
-        val label = if (mark != null && mark.updated > 0) mark.label else ""
-        val pos = if (mark?.isFinished() == false) mark.position else 0
-        val art = pick.subject?.let(vm::artworkFor) ?: f
-        val canFindPoster = pick.subject != null && vm.settings.active.any { it.api.isHttps && it.quickSearch && it.searchable }
-        return json("key" to ref(pick), "title" to f.title.display(), "year" to f.year.display(),
-            "category" to f.category.display(), "source" to f.siteName.display(),
-            "specs" to (if (pick.subject == null && f.siteKey.isNotBlank()) vm.listingInfo(f).label.display() else ""),
-            "note" to f.note.display(), "score" to pick.subject?.score.orEmpty(),
-            "image" to (canFindPoster || art.poster.isNotEmpty() || art.backdrop.isNotEmpty()),
-            "favorite" to (peer.manager && favorite(pick) != null),
-            "position" to pos, "episode" to label.display(), "duration" to (mark?.duration ?: 0))
+    private class Card(val id: String, val pick: Pick, val art: Film, val specs: String?)
+
+    private suspend fun describe(rows: List<Pick>): JSONArray {
+        // Capture peer-scoped IDs and live inspector state on Main. Matching favorites,
+        // parsing advertised tracks and formatting JSON only need immutable snapshots.
+        val library = if (peer.manager) vm.library.value else emptyList()
+        val searchable = vm.settings.active.any { it.api.isHttps && it.quickSearch && it.searchable }
+        val cards = rows.map { pick ->
+            val f = pick.film
+            val specs = when {
+                pick.subject != null || f.siteKey.isBlank() -> ""
+                f.lines.isEmpty() -> null
+                else -> vm.listingInfo(f).label
+            }
+            Card(ref(pick), pick, pick.subject?.let(vm::artworkFor) ?: f, specs)
+        }
+        return withContext(Dispatchers.Default) {
+            cards.array { card ->
+                ensureActive()
+                val pick = card.pick
+                val f = pick.film
+                val mark = library.firstOrNull { it.key == f.key }
+                val label = if (mark != null && mark.updated > 0) mark.label else ""
+                val pos = if (mark?.isFinished() == false) mark.position else 0
+                val art = card.art
+                json("key" to card.id, "title" to f.title.display(), "year" to f.year.display(),
+                    "category" to f.category.display(), "source" to f.siteName.display(),
+                    "specs" to (card.specs ?: f.advertised().label).display(),
+                    "note" to f.note.display(), "score" to pick.subject?.score.orEmpty(),
+                    "image" to (pick.subject != null && searchable || art.poster.isNotEmpty() || art.backdrop.isNotEmpty()),
+                    "publicPoster" to art.publicPoster(),
+                    "favorite" to (library.favoriteFor(f, pick.subject) != null),
+                    "position" to pos, "episode" to label.display(), "duration" to (mark?.duration ?: 0))
+            }
+        }
     }
 
     suspend fun cover(id: String): ByteArray? {
         val row = item(id)
         val film = row.subject?.let { vm.loadArtwork(it) } ?: row.film
         for (address in film.coverCandidates(vm.settings.allowHttp)) {
-            val request = ImageRequest.Builder(app).data(address.toString()).allowHardware(false).size(480, 360).build()
-            thumbnail(request)?.let { return it }
+            val url = address.toString()
+            posters.get(url) {
+                thumbnail(ImageRequest.Builder(app).data(url).allowHardware(false).size(480, 360).build())
+            }?.let { return it }
         }
         return null
     }
@@ -169,8 +195,11 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
             try {
                 app.network.search(term, page = page).firstOrNull { response ->
                     // Keep search light even if a provider includes entire series playlists.
-                    val rows = response.films.map { it.copy(lines = emptyList(), summary = "") }
-                    search = search.append(response.copy(films = rows), initial.size)
+                    val previous = search
+                    search = withContext(Dispatchers.Default) {
+                        val rows = response.films.map { it.copy(lines = emptyList(), summary = "") }
+                        previous.append(response.copy(films = rows), initial.size)
+                    }
                     revision++
                     search.full
                 }
@@ -181,21 +210,27 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
         }
     }
 
-    fun list(request: JSONObject): JSONObject {
+    suspend fun list(request: JSONObject): JSONObject {
+        val snapshot = search
         val section = request.getString("section")
         val page = request.optInt("offset").coerceAtLeast(0)
-        val rows = when (section) {
-            "results" -> search.results.map { Pick(it) }
+        // Only turn the requested slice into films and browser references.
+        fun <T> slice(rows: List<T>, pick: (T) -> Pick): Pair<Int, List<Pick>> {
+            val start = minOf(page, rows.size)
+            return rows.size to rows.subList(start, minOf(start + 30, rows.size)).map(pick)
+        }
+        val (total, rows) = when (section) {
+            "results" -> slice(snapshot.results) { Pick(it) }
             "favorites", "history" -> {
                 requireRemote(peer.manager, "需管理权限")
-                vm.library.value.filter { if (section == "history") it.updated > 0 else it.favorite }
-                    .map { Pick(it.film(), it.chartSubject(), it) }
+                val marks = vm.library.value.filter { if (section == "history") it.updated > 0 else it.favorite }
+                slice(marks) { Pick(it.film(), it.chartSubject(), it) }
             }
-            else -> vm.chartRows.find { it.chart.name == section }?.items.orEmpty().map { Pick(it.asFavorite(), it) }
+            else -> slice(vm.chartRows.find { it.chart.name == section }?.items.orEmpty()) { Pick(it.asFavorite(), it) }
         }
-        return json("items" to rows.drop(page).take(30).array(::describe), "total" to rows.size,
-            "complete" to search.complete, "expected" to search.expected, "failed" to search.failed,
-            "running" to search.running, "more" to (!search.running && !search.exhausted && !search.full))
+        return json("items" to describe(rows), "total" to total,
+            "complete" to snapshot.complete, "expected" to snapshot.expected, "failed" to snapshot.failed,
+            "running" to snapshot.running, "more" to (!snapshot.running && !snapshot.exhausted && !snapshot.full))
     }
 
     suspend fun favorite(id: String, value: Boolean) {
@@ -222,7 +257,7 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
         } catch (options: VersionChoices) {
             caller.check()
             if (options.films.isEmpty()) return json("search" to options.title.display())
-            return json("choices" to options.films.take(30).array { describe(Pick(it)) })
+            return json("choices" to describe(options.films.take(30).map { Pick(it) }))
         }
         caller.check()
         val film = initial.choice.film
