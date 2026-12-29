@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import tv.arclight.data.*
 import tv.arclight.download.OfflineMeta
 import tv.arclight.download.Quality
@@ -35,6 +36,7 @@ import tv.arclight.download.WAIT_FOR_DOWNLOAD
 import tv.arclight.download.WatchedFolder
 import tv.arclight.download.folderKey
 import tv.arclight.download.playbackCopy
+import tv.arclight.download.lineCopy
 import tv.arclight.download.localSelection
 import tv.arclight.playback.DetailPreview
 import tv.arclight.playback.PreviewBuffer
@@ -516,6 +518,20 @@ class Theater(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun listingInfo(film: Film) = film.listingInfo(settings.tracks, inspector::known)
+
+    internal suspend fun inspectListing(film: Film): MediaInfo {
+        val preferences = settings.tracks
+        if (!online || !preferences.matchesSources) return listingInfo(film)
+        val full = if (film.lines.isNotEmpty()) film else withTimeoutOrNull(1_500) {
+            optional { app.network.details(film) }
+        } ?: return listingInfo(film)
+        val candidate = full.listingTrack(preferences, inspector::known) ?: return full.advertised()
+        val copy = offline.entries.value.lineCopy(candidate.choice)
+        if (copy != null) return copy.meta.selectedTracks ?: candidate.info
+        if (candidate.info.satisfies(preferences)) return candidate.info
+        inspector.inspect(candidate.choice)
+        return listingInfo(full)
+    }
 
     internal suspend fun preferredChoice(film: Film, mark: Bookmark?): Choice {
         val original = mark?.restore(film) ?: Choice(film, 0, 0)

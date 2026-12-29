@@ -244,8 +244,10 @@ private fun PlaybackStats(c: Playback) {
             c.saved != null -> "边下边播"
             else -> "在线"
         },
+        "片源" to (c.saved?.meta?.source ?: c.choice.film.siteName),
+        "线路" to (c.saved?.meta?.line ?: c.choice.track.name),
         "字幕" to c.playingSubtitles.removePrefix("字幕").trim(),
-        "音轨" to c.selectedInfo.audioName.removePrefix("音轨 "),
+        "音轨" to c.playingAudio.removePrefix("音轨 "),
         "画面" to c.size.ifBlank { "—" },
         "播放速度" to speedName(c.speed),
         "已缓冲" to duration(c.buffered - c.progress),

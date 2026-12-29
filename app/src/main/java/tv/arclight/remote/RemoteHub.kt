@@ -441,6 +441,7 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
                 val groups = mutableMapOf<String, Int>()
                 return json("items" to plan.items.array {
                     json("id" to it.id, "title" to it.film.title.display(), "episode" to it.label.display(), "by" to it.by,
+                        "source" to if (it.local) "离线" else it.film.siteName.display(),
                         "specs" to it.specs.display(), "group" to groups.getOrPut(it.film.key) { it.id }, "current" to (current?.film?.key == it.film.key))
                 })
             }

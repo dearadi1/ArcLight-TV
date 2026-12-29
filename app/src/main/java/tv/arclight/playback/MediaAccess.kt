@@ -32,7 +32,7 @@ fun ArcLightApp.online(siteKey: String, probe: Boolean = false): OkHttpDataSourc
     return OkHttpDataSource.Factory(if (probe) client.forProbe() else client).setUserAgent("ArcLight/${tv.arclight.BuildConfig.VERSION_NAME} AndroidTV")
 }
 
-private object PreviewLoads : DefaultLoadErrorHandlingPolicy(0) {
+internal object NoRetryLoads : DefaultLoadErrorHandlingPolicy(0) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo) = C.TIME_UNSET
 }
 
@@ -55,9 +55,8 @@ internal fun ArcLightApp.videoSource(
             })
         }
     }
-    // An automatically started preview can quietly return to the still.
-    // Reserve retries and line changes for deliberate, full-screen playback.
-    if (preview) source.setLoadErrorHandlingPolicy(PreviewLoads)
+    // 预览和探测失败后可以回退，只有正式播放才需要重试。
+    if (preview) source.setLoadErrorHandlingPolicy(NoRetryLoads)
     val media = saved?.request?.toMediaItem() ?: if (demo) MediaItem.fromUri(choice.episode.url) else choice.mediaItem()
     return source.createMediaSource(media)
 }

@@ -24,7 +24,7 @@ data class TrackPreferences(val height: Int = 0, val audio: String = "", val tex
 }
 
 private val languageAliases = mapOf(
-    "zh" to listOf("中文", "国语", "普通话", "汉语", "简中", "繁中", "中字", "zh", "zho", "chi", "cmn", "chinese", "mandarin"),
+    "zh" to listOf("中文", "国语", "普通话", "汉语", "国配", "简中", "繁中", "中字", "zh", "zho", "chi", "cmn", "chinese", "mandarin"),
     "yue" to listOf("粤语", "粤配", "广东话", "yue", "cantonese"),
     "en" to listOf("英语", "英文", "英配", "en", "eng", "english"),
     "ja" to listOf("日语", "日文", "日配", "ja", "jpn", "japanese"),
@@ -38,12 +38,21 @@ private val languageTokens = languageAliases.flatMap { (code, names) -> names.ma
 private val languagePattern = Regex(languageTokens.keys.sortedByDescending { it.length }.joinToString("|") {
     if (it.first() in 'a'..'z') "(?<![a-z])$it(?![a-z])" else it
 }, RegexOption.IGNORE_CASE)
-private val resolutionPattern = Regex("""(?i)(?<!\d)(?:(?:\d{3,5}[×x])?(\d{3,4})p(?![a-z0-9])|\d{3,5}[×x](\d{3,4})(?!\d)|([248])k(?![a-z0-9]))""")
+private val resolutionPattern = Regex("""(?i)(?<!\d)(?:(\d{3,4})\s*p(?![a-z0-9])|\d{3,5}\s*[×x*]\s*(\d{3,4})(?!\d)|([248])k(?![a-z0-9]))""")
+private val titleTags = Regex("""[【\[（(]([^】\]）)]{1,50})[】\]）)]""")
+private val titleSuffix = Regex(
+    """(?:普通话|国语|粤语|日语|英语|韩语|国粤双语|国配|粤配)(?:版|中字|字幕)$|(?:国粤双语|中英双字|中字)$|[\s._-](?:普通话|国语|粤语|日语|英语|韩语|国配|粤配)$"""
+)
 // “英语 法语字幕”中的法语只描述字幕，不能给英语原声误加一条法语音轨。
 private val subtitlePattern = Regex(
-    """中英(?:双语字幕|双字|字幕)|(?:西班牙语|广东话|国语|[中粤英日韩法德西泰][文语])字幕|简体中文|繁体中文|[中英日韩]字|简中|繁中"""
+    """中英(?:双语字幕|双字|字幕)|(?:西班牙语|广东话|国语|[中粤英日韩法德西泰][文语])字幕|简体中文|繁体中文|[中英日韩]字|简中|繁中|简繁字幕|(?i)(?<![a-z])ch[st](?![a-z])"""
 )
 private val noSubtitlePattern = Regex("""无字幕|无字版|无字$""")
+
+// 站点和轨道名称可能混用简繁体，沿用同一份语种表，避免把“英語字幕”当成英语音轨。
+private fun String.trackText() = replace('語', '语').replace('國', '国').replace('粵', '粤')
+    .replace('話', '话').replace('廣', '广').replace('東', '东').replace('韓', '韩')
+    .replace('簡', '简').replace('體', '体').replace('雙', '双').replace('無', '无')
 
 internal fun languages(value: String): Set<String> =
     languagePattern.findAll(value).mapNotNull { languageTokens[it.value.lowercase()] }.toSet()
@@ -51,6 +60,7 @@ internal fun languages(value: String): Set<String> =
 private fun subtitleCodes(value: String) = subtitlePattern.findAll(value).flatMap {
     when {
         it.value.startsWith("中英") -> listOf("zh", "en")
+        it.value == "简繁字幕" || it.value.lowercase() in setOf("chs", "cht") -> listOf("zh")
         it.value == "英字" -> listOf("en")
         it.value == "日字" -> listOf("ja")
         it.value == "韩字" -> listOf("ko")
@@ -61,6 +71,12 @@ private fun subtitleCodes(value: String) = subtitlePattern.findAll(value).flatMa
 private fun audioCodes(value: String): Set<String> {
     val track = subtitlePattern.replace(value, "")
     return if ("国粤" in track) languages(track) + setOf("zh", "yue") else languages(track)
+}
+
+internal fun trackLanguages(label: String, text: Boolean): Set<String> {
+    val normalized = label.trackText()
+    val codes = if (text) subtitleCodes(normalized) else audioCodes(normalized)
+    return codes.ifEmpty { languages(normalized) }
 }
 
 private fun heights(value: String) = resolutionPattern.findAll(value).mapNotNull { match ->
@@ -81,16 +97,20 @@ data class MediaInfo(
 ) {
     fun withFallback(other: MediaInfo) = MediaInfo(
         heights.ifEmpty { other.heights },
-        subtitles.ifEmpty { other.subtitles },
+        if (noSubtitles) emptySet() else subtitles.ifEmpty { other.subtitles },
         audio.ifEmpty { other.audio },
-        subtitles.isEmpty() && other.subtitles.isEmpty() && (noSubtitles || other.noSubtitles),
+        noSubtitles || subtitles.isEmpty() && other.noSubtitles,
     )
 
     private fun names(values: Set<String>) = values.joinToString("/") { languageNames[it] ?: it }.ifEmpty { "未标注" }
     val videoName get() = heights.sortedDescending().joinToString("/") { "${it}p" }.ifEmpty { "画质未标注" }
     val textName get() = if (noSubtitles) "无可选字幕" else "字幕 ${names(subtitles)}"
     val audioName get() = "音轨 ${names(audio)}"
-    val label get() = "$videoName · $textName · $audioName"
+    val label get() = listOfNotNull(
+        videoName.takeIf { heights.isNotEmpty() },
+        textName.takeIf { subtitles.isNotEmpty() || noSubtitles },
+        audioName.takeIf { audio.isNotEmpty() },
+    ).joinToString(" · ")
 
     // 先比较明确命中的条件。相同命中数下，画质优先不超过目标的最高档，未知语种优于明确不符。
     fun score(preferences: TrackPreferences): Int {
@@ -122,32 +142,55 @@ data class MediaInfo(
 
 internal fun Film.advertised(): MediaInfo {
     val stated = resolution.toIntOrNull()?.takeIf { it in 120..8640 }
-    val summary = "$note $resolution"
-    val none = subtitle.trim().lowercase() in setOf("无", "无字幕", "none") ||
+    // 片名正文可能只是提到一种语言，只读显式版本标记和片尾的配音说明。
+    val name = title.trackText()
+    val tags = titleTags.findAll(name).joinToString(" ") { it.groupValues[1] }
+    val suffix = titleSuffix.find(name)?.value.orEmpty()
+    val summary = "$note $resolution $trackHints $tags $suffix".trim().trackText()
+    val speech = language.trackText()
+    val none = subtitle.trim().trackText().lowercase() in setOf("无", "无字幕", "none") ||
         subtitle.isBlank() && noSubtitlePattern.containsMatchIn(summary)
-    val declared = if (none) emptySet() else subtitleCodes(subtitle).ifEmpty { languages(subtitle) }
-        .ifEmpty { subtitleCodes("$language $summary") }
+    val declared = if (none) emptySet() else subtitle.split('/', ',', '，', '、', ';')
+        .flatMapTo(linkedSetOf()) { trackLanguages(it, text = true) }
+        .ifEmpty { subtitleCodes("$speech $summary") }
     return MediaInfo(
         if (stated != null) setOf(stated) else heights(summary),
-        declared, audioCodes(language).ifEmpty { audioCodes(summary) }, none,
+        declared, audioCodes(speech).ifEmpty { audioCodes(summary) }, none,
     )
 }
 
-// 列表与详情共用评分，只读已有标签和探测缓存，避免滚动时为每张海报发起请求。
-internal fun Film.listingInfo(preferences: TrackPreferences, known: (Choice) -> MediaInfo = Choice::advertised): MediaInfo {
-    if (lines.firstOrNull()?.episodes.isNullOrEmpty()) return advertised()
+internal data class ListingTrack(val choice: Choice, val info: MediaInfo)
+
+// 列表显示和焦点停留后的补查必须指向同一候选，不能总去请求第一条线路。
+internal fun Film.listingTrack(preferences: TrackPreferences, known: (Choice) -> MediaInfo): ListingTrack? {
+    if (lines.firstOrNull()?.episodes.isNullOrEmpty()) return null
     val first = Choice(this, 0, 0)
-    val initial = known(first)
-    if (!preferences.matchesSources || lines.size == 1 || initial.satisfies(preferences)) return initial
-    val others = Matching.candidates(first, emptyList(), emptySet()).asSequence().map(known)
-    return (sequenceOf(initial) + others).maxBy { it.score(preferences) }
+    val initial = ListingTrack(first, known(first))
+    if (!preferences.matchesSources || lines.size == 1 || initial.info.satisfies(preferences)) return initial
+    val others = Matching.candidates(first, emptyList(), emptySet()).asSequence().map { ListingTrack(it, known(it)) }
+    return (sequenceOf(initial) + others).maxBy { it.info.score(preferences) }
 }
 
-internal fun Choice.advertised(): MediaInfo {
-    val description = "${track.name.take(160)} ${episode.label}"
-    val original = film.advertised()
+internal fun Film.listingInfo(preferences: TrackPreferences, known: (Choice) -> MediaInfo = Choice::advertised) =
+    listingTrack(preferences, known)?.info ?: advertised()
+
+private fun trackHints(value: String): MediaInfo {
+    val description = value.trackText()
     val noSubtitles = noSubtitlePattern.containsMatchIn(description)
     val text = if (noSubtitles) emptySet() else subtitleCodes(description)
     return MediaInfo(heights(description), text, audioCodes(description), noSubtitles)
-        .withFallback(if (noSubtitles) original.copy(subtitles = emptySet()) else original)
+}
+
+internal fun Choice.advertised(): MediaInfo =
+    trackHints("${track.name.take(160)} ${episode.label}").withFallback(film.advertised())
+
+// 保留站点原有的线路名。只有额外发现的规格或与名称不符的实测值才需要另起一行。
+internal fun MediaInfo.lineLabel(name: String): String {
+    val shown = trackHints(name.take(160))
+    return copy(
+        heights = heights - shown.heights,
+        subtitles = subtitles - shown.subtitles,
+        audio = audio - shown.audio,
+        noSubtitles = noSubtitles && !shown.noSubtitles,
+    ).label
 }

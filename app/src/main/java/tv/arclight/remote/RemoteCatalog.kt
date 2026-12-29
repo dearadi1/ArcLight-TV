@@ -119,7 +119,8 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
         val art = pick.subject?.let(vm::artworkFor) ?: f
         val canFindPoster = pick.subject != null && vm.settings.active.any { it.api.isHttps && it.quickSearch && it.searchable }
         return json("key" to ref(pick), "title" to f.title.display(), "year" to f.year.display(),
-            "category" to f.category.display(), "specs" to (if (pick.subject == null && f.siteKey.isNotBlank()) vm.listingInfo(f).label.display() else ""),
+            "category" to f.category.display(), "source" to f.siteName.display(),
+            "specs" to (if (pick.subject == null && f.siteKey.isNotBlank()) vm.listingInfo(f).label.display() else ""),
             "note" to f.note.display(), "score" to pick.subject?.score.orEmpty(),
             "image" to (canFindPoster || art.poster.isNotEmpty() || art.backdrop.isNotEmpty()),
             "favorite" to (peer.manager && favorite(pick) != null),
@@ -240,7 +241,8 @@ internal class RemoteCatalog(private val vm: Theater, private val peer: RemoteAc
                 "lines" to film.lines.indices.array { index ->
                     val sameEpisode = Matching.episodeIndex(choice, film, film.lines[index])
                     val alternative = if (index == line) choice else Choice(film, index, sameEpisode ?: 0)
-                    "线路 ${index + 1} · ${vm.inspector.known(alternative).label}".display()
+                    listOf(alternative.sourceName, vm.inspector.known(alternative).lineLabel(alternative.track.name))
+                        .filter(String::isNotBlank).joinToString(" · ").display()
                 }, "line" to line, "episode" to episode,
                 "episodes" to track.episodes.array { it.label.display() })
         }

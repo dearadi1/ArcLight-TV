@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.exoplayer.offline.Download
 import tv.arclight.Page
 import tv.arclight.Theater
+import tv.arclight.data.lineLabel
 import tv.arclight.download.*
 
 @Composable
@@ -262,8 +263,10 @@ private fun EpisodeList(
             val description: @Composable (Modifier) -> Unit = { placement ->
                 Column(placement, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Label(item.meta.label, 17, bold = true)
-                    val specs = remember(item.meta) { item.meta.selectedTracks?.label }
-                    Label(listOfNotNull(bytes(item.bytes), specs).joinToString("  ·  "), 13, Secondary, lines = 2)
+                    val specs = remember(item.meta) { item.meta.selectedTracks?.lineLabel(item.meta.line) }
+                    val detail = listOfNotNull(item.meta.source, item.meta.line, bytes(item.bytes), specs)
+                        .filter(String::isNotBlank).distinct().joinToString("  ·  ")
+                    Label(detail, 13, Secondary, lines = 2)
                     if (!item.completed && !item.damaged && item.percent >= 0f) {
                         Progress(item.percent / 100f, Modifier.height(3.dp), Accent)
                     }

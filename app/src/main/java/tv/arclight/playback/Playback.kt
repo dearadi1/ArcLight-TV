@@ -28,6 +28,7 @@ import tv.arclight.data.Matching
 import tv.arclight.data.SkipOptions
 import tv.arclight.data.SkipPart
 import tv.arclight.data.SourceMarks
+import tv.arclight.data.advertised
 import tv.arclight.data.at
 import tv.arclight.data.followingEpisode
 import tv.arclight.data.resolve
@@ -96,8 +97,34 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         val height = size.substringAfter('×').toIntOrNull() ?: return selectedInfo
         return selectedInfo.copy(heights = setOf(height))
     }
-    internal val playingSubtitles get() = if (selectedInfo.noSubtitles) "字幕关闭" else selectedInfo.textName
-    internal val playingLabel get() = "${playingInfo.videoName} · $playingSubtitles · ${selectedInfo.audioName}"
+    internal val playingSubtitles get() = when {
+        selectedInfo.noSubtitles -> "字幕关闭"
+        selectedInfo.subtitles.isNotEmpty() -> selectedInfo.textName
+        else -> declaredTrack(C.TRACK_TYPE_TEXT) ?: selectedInfo.textName
+    }
+    internal val playingAudio get() = if (selectedInfo.audio.isNotEmpty()) selectedInfo.audioName
+        else declaredTrack(C.TRACK_TYPE_AUDIO) ?: selectedInfo.audioName
+    internal val playingLabel get() = "${playingInfo.videoName} · $playingSubtitles · $playingAudio"
+
+    private fun applyTrackNames(tracks: Tracks) {
+        if (initial.demo) return
+        val preferences = vm.settings.tracks
+        val params = player.trackSelectionParameters.byTrackName(tracks, preferences.audio, preferences.text)
+        if (params != null) player.trackSelectionParameters = params
+    }
+
+    private fun declaredTrack(type: Int): String? {
+        // 只有可用轨道和片源标注都唯一时才能对应，不能从多语种简介推断当前选中的是哪一条。
+        if (saved != null || initial.demo || !tracks.isTypeSelected(type)) return null
+        val count = tracks.groups.filter { it.type == type }.sumOf { group ->
+            (0 until group.length).count { group.isTrackSupported(it) }
+        }
+        if (count != 1) return null
+        val info = choice.advertised()
+        val label = if (type == C.TRACK_TYPE_AUDIO) info.audioName.takeIf { info.audio.size == 1 }
+            else info.textName.takeIf { info.subtitles.size == 1 }
+        return label?.let { "$it（片源标注）" }
+    }
 
     // 新会话创建时，旧会话可能仍在等待 Compose 释放。
     private var session: MediaSession? = null
@@ -187,7 +214,8 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
             if (prepared) {
                 sourceMarks = tracks.chapterMarks().fillFrom(sourceMarks)
                 selectedInfo = tracks.mediaInfo(selectedOnly = true)
-                if (saved == null && !initial.demo) vm.inspector.remember(choice, tracks)
+                if (saved == null && !initial.demo) vm.inspector.remember(choice, tracks, player.videoSize.height)
+                applyTrackNames(tracks)
             }
         }
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -199,6 +227,9 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
         }
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             size = if (videoSize.height > 0) "${videoSize.width}×${videoSize.height}" else ""
+            if (prepared && saved == null && !initial.demo && videoSize.height > 0) {
+                vm.inspector.remember(choice, tracks, videoSize.height)
+            }
         }
 
         override fun onPositionDiscontinuity(
@@ -425,7 +456,7 @@ class Playback(private val vm: Theater, val initial: Viewing, private val scope:
             } else {
                 changes++
                 val same = choice.film.key == target.film.key
-                hint("${reason.description} · 已切换 · ${vm.inspector.known(target).label}")
+                hint("${reason.description} · 已切换至 ${target.sourceName}")
                 report(if (same) "switch_line" else "switch_site")
                 load(target, position, copy = vm.offline.entries.value.playbackCopy(target))
             }

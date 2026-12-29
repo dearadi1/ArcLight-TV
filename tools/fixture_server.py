@@ -96,6 +96,33 @@ def catalog(key, query):
     return filtering or docs
 
 
+def probe_playlist(name):
+    # 清单单独可读时不应依赖子线路，只有编码的清单则必须读到分片才能确认高度。
+    if name == "probe/header.m3u8":
+        return (b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,CODECS="avc1.4d401f,mp4a.40.2"\n'
+                b'../clip/index.m3u8\n')
+    if name == "probe/partial.m3u8":
+        return b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=950000,RESOLUTION=1280x720\nmissing.m3u8\n'
+    if name == "probe/slow.m3u8":
+        return b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=950000,RESOLUTION=1280x720\nlate.m3u8\n'
+    if name == "probe/late.m3u8":
+        time.sleep(3)
+        return b'#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-ENDLIST\n'
+    if name == "probe/names.m3u8":
+        # 部分站点只有可读名称，没有 LANGUAGE。默认音轨故意与测试偏好相反。
+        return (b'#EXTM3U\n#EXT-X-VERSION:4\n'
+                b'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Mandarin",DEFAULT=YES,AUTOSELECT=YES,URI="../multi/zh.m3u8"\n'
+                b'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",DEFAULT=NO,AUTOSELECT=YES,URI="../multi/en.m3u8"\n'
+                b'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Chinese",DEFAULT=NO,AUTOSELECT=YES,URI="../multi/subs.m3u8"\n'
+                b'#EXT-X-STREAM-INF:BANDWIDTH=950000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="a",SUBTITLES="s"\n'
+                b'../multi/hd.m3u8\n')
+    if name == "probe/master.m3u8":
+        return (b'#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",URI="missing.m3u8"\n'
+                b'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Chinese",URI="missing.m3u8"\n'
+                b'#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1920x1080,AUDIO="a",SUBTITLES="s"\n'
+                b'missing.m3u8\n')
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -146,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
         print(f"{datetime.now().isoformat(timespec='milliseconds')} {name} {episode} {self.headers.get('Range', '')}", flush=True)
         if name == "sources.json":
             return self.reply(args.config.read_bytes(), "application/json")
+        probe = probe_playlist(name)
+        if probe is not None:
+            return self.reply(probe, "application/vnd.apple.mpegurl")
         if name in posters:
             if self.headers.get("X-Fixture"):
                 return self.send_error(403)

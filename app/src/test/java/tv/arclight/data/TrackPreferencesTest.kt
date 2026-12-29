@@ -25,12 +25,49 @@ class TrackPreferencesTest {
         assertEquals(MediaInfo(setOf(720), setOf("zh"), setOf("zh")), first.advertised())
         assertEquals(MediaInfo(setOf(2160), setOf("zh", "en"), setOf("ja")), options[1].advertised())
         assertEquals("1080p · 字幕 中文 · 音轨 英语", options[2].advertised().label)
-        assertFalse(first.caption.contains(site.name))
+        assertEquals("合成样片  ·  720p国语中字  ·  正片", first.caption)
         assertEquals(setOf("yue", "zh"), film.copy(language = "国粤双语").advertised().audio)
         assertTrue(film.copy(subtitle = "无字幕").advertised().noSubtitles)
-        assertTrue(film.advertised().label.contains("未标注"))
+        assertEquals("", film.advertised().label)
         assertEquals(setOf("zh", "en", "ja", "ko"), languages("zh-Hans, eng; jpn / kor"))
         assertTrue(languages("open_range token chineseexample").isEmpty())
+    }
+
+    @Test fun alternateFieldsAndStructuredLanguagesSupplyMissingHints() {
+        val json = """{"data":{"list":[{"vod_id":1,"vod_name":"海岸","vod_lang":"暂无",
+            "vod_audio_lang":["普通话",{"language":"jpn"}],"vod_height":1080,
+            "vod_subtitles":[{"lang":"zh-Hans","url":"https://example.invalid/en.srt"},"英语"]},
+            {"vod_id":2,"vod_name":"潮汐（粤语版）","vod_state":"中英双字","vod_version":"1920 × 800"},
+            {"vod_id":3,"vod_name":"国语课","vod_sub":"Chinese English","vod_remarks":"HD",
+             "vod_subtitle":"https://example.invalid/zh.srt","vod_audio":{"url":"https://example.invalid/ja"}}]}}"""
+        val rows = Catalog.parse(site, json).map(Film::advertised)
+        assertEquals(MediaInfo(setOf(1080), setOf("zh", "en"), setOf("zh", "ja")), rows[0])
+        assertEquals(MediaInfo(setOf(800), setOf("zh", "en"), setOf("yue")), rows[1])
+        assertEquals(MediaInfo(), rows[2])
+    }
+
+    @Test fun explicitTrackAbsenceBeatsCatalogAndUnknownFieldsStayHidden() {
+        val measured = MediaInfo(setOf(720), noSubtitles = true)
+        val info = measured.withFallback(film.copy(subtitle = "中文", language = "日语").advertised())
+        assertEquals("720p · 无可选字幕 · 音轨 日语", info.label)
+        assertFalse(info.satisfies(TrackPreferences(text = "zh")))
+        assertEquals("音轨 英语", film.copy(language = "英语").advertised().label)
+        assertEquals("字幕 中文", film.copy(note = "CHS").advertised().label)
+        assertEquals(setOf("zh", "en"), film.copy(subtitle = "简中 / 英文").advertised().subtitles)
+        assertEquals("2160p · 字幕 中文 · 音轨 中文", film.copy(title = "海岸[4K]国语中字").advertised().label)
+        assertEquals("1080p", film.copy(resolution = "1920*1080").advertised().label)
+    }
+
+    @Test fun traditionalTrackLabelsAndTitleSuffixesKeepTheirMeaning() {
+        assertEquals(MediaInfo(), film.copy(title = "一起学英语").advertised())
+        assertEquals(setOf("en"), film.copy(title = "海岸 英语").advertised().audio)
+        assertEquals(MediaInfo(audio = setOf("yue"), subtitles = setOf("zh")),
+            film.copy(title = "海岸（粵語版）", note = "繁體中文字幕").advertised())
+        assertEquals(MediaInfo(audio = setOf("zh"), subtitles = setOf("en")),
+            film.copy(language = "國語", note = "英語字幕").advertised())
+        assertEquals(setOf("zh"), trackLanguages("簡體中文", text = false))
+        assertEquals(setOf("yue"), trackLanguages("粵語", text = false))
+        assertEquals(setOf("zh", "en"), trackLanguages("中英雙字", text = true))
     }
 
     @Test fun namedSubtitlesNeverBecomeAudioAndExplicitAbsenceWins() {
@@ -46,9 +83,18 @@ class TrackPreferencesTest {
         assertFalse(none.satisfies(TrackPreferences(text = "zh")))
     }
 
+    @Test fun lineRowsShowOnlyNewOrContradictoryInformation() {
+        val info = MediaInfo(setOf(1080, 720), setOf("zh"), setOf("ja", "en"))
+        assertEquals("1080p · 音轨 英语", info.lineLabel("线路一 720p 日语 中文字幕"))
+        assertEquals("", first.advertised().lineLabel(first.track.name))
+        assertEquals("无可选字幕", MediaInfo(noSubtitles = true).lineLabel("中字"))
+        assertEquals(info.label, info.lineLabel("线路一"))
+    }
+
     @Test fun listingFollowsTheBestKnownLineWithoutMakingRequests() {
         assertEquals(first.advertised(), film.listingInfo(TrackPreferences()))
         assertEquals(options.last().advertised(), film.listingInfo(target))
+        assertEquals(options.last(), film.listingTrack(target, Choice::advertised)?.choice)
         assertEquals(film.advertised(), film.copy(lines = emptyList()).listingInfo(target))
         val verified = MediaInfo(setOf(720, 1080), setOf("zh"), setOf("en", "ja"))
         val listing = film.listingInfo(target) { if (it.line == 1) verified else it.advertised() }
@@ -117,6 +163,15 @@ class TrackPreferencesTest {
         assertEquals(options[2], selected)
         assertEquals(6, probes)
         assertNull(emptyFlow<Choice>().preferredSource(target, Choice::advertised, Choice::advertised))
+    }
+
+    @Test fun slowSegmentsDoNotDiscardTheAlreadyParsedMaster() = runBlocking {
+        val partial = mutableMapOf<Choice, MediaInfo>()
+        val selected = options.take(2).asFlow().preferredSource(target, { partial[it] ?: MediaInfo() }, {
+            if (it.line == 1) partial[it] = MediaInfo(setOf(1080))
+            awaitCancellation()
+        }, waitMillis = 150)
+        assertEquals(options[1], selected)
     }
 
     @Test fun onlyUnambiguousEpisodesAreRankedAndCanResume() {

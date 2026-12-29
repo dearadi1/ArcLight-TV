@@ -50,7 +50,7 @@ private data class Pick(
     val title get() = subject?.title ?: mark?.title.orEmpty()
     val resume get() = mark?.canResume() == true
     val description get() = mark?.let {
-        listOfNotNull(it.year.takeIf(String::isNotBlank), it.label.takeIf(String::isNotBlank),
+        listOfNotNull(it.year.takeIf(String::isNotBlank), it.siteName.takeIf(String::isNotBlank), it.label.takeIf(String::isNotBlank),
             when { resume -> "看到 ${duration(it.position)}"; it.isFinished() -> "已看完"; else -> null },
             if (offline?.completed == true) "已下载" else null).joinToString("   ·   ")
     }.orEmpty()

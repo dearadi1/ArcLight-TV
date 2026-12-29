@@ -13,6 +13,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -48,7 +51,8 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                 IconAction("返回", Mark.BACK, small = true) { vm.back() }
                 Spacer(Modifier.weight(1f))
                 val labelWidth = minOf(460.dp, layout.contentWidth - if (local && layout.compact) 219.dp else 155.dp).coerceAtLeast(80.dp)
-                Label(info.label, if (layout.narrow) 11 else 13, Ink, lines = 2,
+                val source = listOf(film.siteName, info.label).filter(String::isNotBlank).joinToString(" · ")
+                Label(source, if (layout.narrow) 11 else 13, Ink, lines = 2,
                     modifier = Modifier.widthIn(max = labelWidth).glass(12.dp).padding(horizontal = 9.dp, vertical = 3.dp))
                 if (local) {
                     Action("在线详情与选集", Mark.GLOBE, small = true, keepLabel = layout.compact) { vm.details(film.copy(lines = emptyList())) }
@@ -100,7 +104,7 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                 Label("    共 ${choice.track.episodes.size} 集", 14, Secondary)
                 Spacer(Modifier.weight(1f))
                 val episode = buildList {
-                    if (!local) add("线路 ${choice.line + 1}")
+                    add(saved?.meta?.line ?: choice.track.name)
                     add(choice.episode.label)
                     when {
                         saved?.streaming == true -> add("边下边播")
@@ -153,7 +157,7 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
     }
     val pending = inspect
     if (pending != null) {
-        Sheet("选择版本", { inspect = null }, 680.dp) {
+        Sheet("选择版本  ·  ${pending.sourceName}", { inspect = null }, 680.dp) {
             Label("${pending.film.title}  ·  ${pending.film.description}", 16, Ink, true, 2)
             Label("无法确认是同一版本或集号，选择后从头开始。", 14, Warn)
             EpisodeGrid(pending, Modifier.weight(1f, false), columns = 5, initialFocus = true) {
@@ -165,6 +169,8 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
     Sheet("换源与换线", close, 660.dp) {
         Label("${current.film.title}   /   ${current.episode.label}", 15, Secondary)
         val first = rememberInitialFocus()
+        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+        val foreground = LocalFront.current && lifecycle == Lifecycle.State.RESUMED
         val options = remember(current, results.size) {
             (listOf(current.film) + results).distinctBy { it.key }.flatMap { film ->
                 film.lines.indices.map { index -> film to index }
@@ -179,14 +185,16 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
                 val candidate = remember(current, film, i) {
                     if (active) current else Choice(film, i, matched ?: 0)
                 }
-                val known = remember(candidate) { vm.inspector.known(candidate) }
-                val info by produceState(known, candidate) {
+                val local = remember(candidate) { vm.offline.entries.value.lineCopy(candidate) }
+                val known = remember(candidate) { local?.meta?.selectedTracks ?: vm.inspector.known(candidate) }
+                val info by produceState(known, candidate, foreground) {
                     // 只探测用户停留时可见的同集线路，避免快速滚动导致无效请求。
-                    if (matched != null || active) {
+                    if (foreground && local == null && (matched != null || active)) {
                         delay(220)
                         value = vm.inspector.inspect(candidate)
                     }
                 }
+                val extra = remember(info, line.name) { info.lineLabel(line.name) }
                 Tile(Modifier.fillMaxWidth().focusAt(first, index == 0), 11.dp, if (active) Color(0xFF364058) else Night, zoom = 1.01f,
                     click = {
                         when {
@@ -198,8 +206,8 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
                     Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Label("线路 ${index + 1}   ·   ${info.videoName}", 16, bold = true)
-                            Label("${info.textName}   ·   ${info.audioName}", 14, Secondary, lines = 2)
+                            Label(candidate.sourceName, 16, bold = true)
+                            if (extra.isNotBlank()) Label(extra, 14, Secondary, lines = 2)
                             if (!active && matched == null) Label(film.description, 13, Muted)
                         }
                         when {

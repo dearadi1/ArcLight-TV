@@ -168,7 +168,13 @@ class Network(private val settings: () -> Settings) {
         require(detail.lines.isNotEmpty()) { "没有可用的点播线路" }
         require(normalize(film.title) == normalize(detail.title) && (film.year.isEmpty() || detail.year.isEmpty() ||
             detail.year == film.year)) { "影片编号已变化" }
-        detail
+        // 有些站点把规格放在搜索结果中，详情只返回剧集。核对条目身份后才能沿用这些标记。
+        detail.copy(
+            language = detail.language.ifBlank { film.language },
+            resolution = detail.resolution.ifBlank { film.resolution },
+            subtitle = detail.subtitle.ifBlank { film.subtitle },
+            trackHints = detail.trackHints.ifBlank { film.trackHints },
+        )
     }
 
     companion object { private const val MAX_PAGE = 8 * 1024 * 1024 }
