@@ -2,6 +2,7 @@ package tv.arclight.data
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
@@ -62,7 +63,8 @@ internal class ReleaseCheck(
         private set
     var problem by mutableStateOf<String?>(null)
         private set
-    private var nextCheck = 0L
+    var nextCheck by mutableLongStateOf(0L)
+        private set
     private var acknowledged by mutableStateOf("")
     var checking by mutableStateOf(false)
         private set

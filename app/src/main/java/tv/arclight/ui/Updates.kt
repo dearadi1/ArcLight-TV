@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import tv.arclight.BuildConfig
 import tv.arclight.Page
 import tv.arclight.Theater
+import tv.arclight.data.RELEASES
 import tv.arclight.data.Release
 import tv.arclight.data.ReleaseCheck
 import tv.arclight.data.installUpdateIntent
@@ -41,7 +42,7 @@ internal fun ReleaseReminder(
     if (!vm.app.online || vm.page == Page.PLAYER) return
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resumed = lifecycle == Lifecycle.State.RESUMED
-    if (resumed) LaunchedEffect(releases) {
+    if (resumed) LaunchedEffect(releases, releases.nextCheck) {
         while (true) {
             releases.check()
             delay(releases.delayMillis)
@@ -91,8 +92,8 @@ private fun ReleaseCheck.description(): String = when {
     requested -> "等待当前任务结束后下载"
     problem != null -> problem.orEmpty()
     update != null -> "发现新版 ${update?.version}，空闲时自动下载"
-    failed -> "检查失败，请稍后重试"
-    latest != null -> "已是最新版本"
+    failed -> "无法获取 GitHub 正式版，请检查网络后重试"
+    latest != null -> "已是最新版本  ·  GitHub 正式版 ${latest?.version}"
     else -> "检查 GitHub 正式版"
 }
 
@@ -102,9 +103,16 @@ internal fun AboutUpdates(releases: ReleaseCheck, install: () -> Unit) {
     val context = LocalContext.current
     val update = releases.update
     var browserError by remember(update) { mutableStateOf(false) }
+    fun viewRelease() {
+        val page = update?.page?.takeUnless { releases.failed } ?: "$RELEASES/latest"
+        browserError = !openSystemPage { context.startActivity(Intent(Intent.ACTION_VIEW, page.toUri())) }
+    }
     LaunchedEffect(releases) { releases.check() }
     val warning = releases.problem != null || releases.failed && update == null
     Label(releases.description(), 15, if (warning) Warn else Accent, true, lines = 2)
+    if (releases.failed && !releases.checking && update != null) {
+        Label("本次检查失败，上次发现的新版为 ${update.version}", 14, Warn, lines = 2)
+    }
     if (browserError) Label("未找到浏览器，可在其他设备上查看 GitHub 发版页。", 14, Warn, lines = 2)
     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Action("检查更新", Mark.REFRESH, small = true, keepLabel = true,
@@ -112,9 +120,8 @@ internal fun AboutUpdates(releases: ReleaseCheck, install: () -> Unit) {
             browserError = false
             scope.launch { releases.check(force = true) }
         }
-        if (update != null) UpdateActions(releases, install) {
-            browserError = !openSystemPage { context.startActivity(Intent(Intent.ACTION_VIEW, update.page.toUri())) }
-        }
+        if (update != null) UpdateActions(releases, install, ::viewRelease)
+        else if (releases.failed) Action("发版页", small = true, onClick = ::viewRelease)
     }
 }
 
