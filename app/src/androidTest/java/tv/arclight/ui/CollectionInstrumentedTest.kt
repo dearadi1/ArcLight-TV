@@ -1,5 +1,6 @@
 package tv.arclight.ui
 
+import android.graphics.Rect
 import android.net.Uri
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -87,7 +88,9 @@ class CollectionInstrumentedTest {
         await("retained focus") { control("删除观看记录") == null && control(label)?.isFocused == true }
     }
 
-    @Test fun pausedDownloadOpensOnlineDetailsAndReturnsToTheSameFolderAndEpisode() = runBlocking<Unit> {
+    private suspend fun withSampleDownload(
+        paused: Boolean, check: (Theater, OfflineMeta, OfflineStore, ActivityScenario<MainActivity>) -> Unit,
+    ) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
         val app = instrumentation.targetContext.applicationContext as ArcLightApp
         val original = app.sources.state.filterNotNull().first()
@@ -97,14 +100,23 @@ class CollectionInstrumentedTest {
         val source = app.network.importFrom("$base/sources.json", true)
         val site = source.sites.first().copy(key = UUID.randomUUID().toString())
         val meta = OfflineMeta(site.key, site.name, "short", "湖畔来信", "2026", "样片", "第01集", Quality())
-        val request = DownloadRequest.Builder(meta.downloadId, Uri.parse("$base/short.mp4")).setData(meta.toBytes()).build()
+        fun request(episode: OfflineMeta) = DownloadRequest.Builder(episode.downloadId, Uri.parse("$base/short.mp4"))
+            .setData(episode.toBytes()).build()
+        // 同一文件夹内混合两种状态，检查跨行时焦点回到播放或继续。
+        val next = if (paused) null else meta.copy(label = "第02集")
+        val ids = listOfNotNull(meta.downloadId, next?.downloadId)
         try {
             app.sources.replace(source.copy(sites = listOf(site)), true)
             withContext(Dispatchers.Main) {
                 offline.reopen()
-                offline.manager.addDownload(request, STOP_USER)
+                if (paused) offline.manager.addDownload(request(meta), STOP_USER) else offline.manager.addDownload(request(meta))
+                if (next != null) offline.manager.addDownload(request(next), STOP_USER)
             }
-            withTimeout(5_000) { offline.entries.first { it.singleOrNull()?.canResume == true } }
+            withTimeout(15_000) {
+                offline.entries.first { rows ->
+                    rows.size == ids.size && rows.all { if (paused || it.meta == next) it.canResume else it.completed }
+                }
+            }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 lateinit var vm: Theater
                 await("home") { control("首页") != null }
@@ -113,30 +125,85 @@ class CollectionInstrumentedTest {
                     vm = ViewModelProvider(it)[Theater::class.java]
                     vm.open(Page.SAVED)
                 }
-                val folder = "${meta.title}，下载文件夹"
-                fun checkDetails(label: String) {
-                    longPress(label)
-                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
-                    await("online details") { vm.page == Page.DETAIL && vm.detail?.film?.key == meta.film().key }
-                    scenario.onActivity {
-                        assertFalse(vm.downloadDetail)
-                        assertNull(vm.viewing)
-                        assertEquals(STOP_USER, offline.entries.value.single().reason)
-                        vm.back()
-                    }
-                    await("restored download focus") { vm.page == Page.SAVED && control(label)?.isFocused == true }
-                }
-                checkDetails(folder)
-                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
-                checkDetails("继续")
-                assertEquals(meta.folderKey(), vm.downloadFolder)
-                assertEquals(request.id, vm.focusedDownload)
+                check(vm, meta, offline, scenario)
             }
         } finally {
-            withContext(Dispatchers.Main) { offline.manager.removeDownload(request.id) }
-            withTimeout(5_000) { offline.entries.first { rows -> rows.none { it.request.id == request.id } } }
+            withContext(Dispatchers.Main) { ids.forEach { offline.manager.removeDownload(it) } }
+            withTimeout(5_000) { offline.entries.first { rows -> rows.none { it.request.id in ids } } }
+            app.library.get(meta.film().key)?.let { app.library.forget(it) }
             if (app.sources.state.filterNotNull().first().canUndo) app.sources.undo()
             withTimeout(5_000) { app.sources.state.filterNotNull().first { it == original } }
+        }
+    }
+
+    @Test fun pausedDownloadOpensOnlineDetailsAndReturnsToTheSameFolderAndEpisode() = runBlocking<Unit> {
+        withSampleDownload(paused = true) { vm, meta, offline, scenario ->
+            val folder = "${meta.title}，下载文件夹"
+            fun checkDetails(label: String, menu: Boolean = true) {
+                if (menu) longPress(label)
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+                await("online details") { vm.page == Page.DETAIL && vm.detail?.film?.key == meta.film().key }
+                scenario.onActivity {
+                    assertFalse(vm.downloadDetail)
+                    assertNull(vm.viewing)
+                    assertEquals(STOP_USER, offline.entries.value.single().reason)
+                    vm.back()
+                }
+                await("restored download focus") { vm.page == Page.SAVED && control(label)?.isFocused == true }
+            }
+            checkDetails(folder)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            checkDetails("继续")
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+            await("查看在线按钮") { control("查看在线")?.isFocused == true }
+            checkDetails("查看在线", menu = false)
+            assertEquals(meta.folderKey(), vm.downloadFolder)
+            assertEquals(meta.downloadId, vm.focusedDownload)
+        }
+    }
+
+    @Test fun completedDownloadHasDirectOnlineDetailsAndFixedPlaybackIcon() = runBlocking<Unit> {
+        withSampleDownload(paused = false) { vm, meta, _, scenario ->
+            val folder = "${meta.title}，下载文件夹"
+            fun key(code: Int) = instrumentation.sendKeyDownUpSync(code)
+            fun bounds(label: String) = Rect().also { requireNotNull(control(label)).getBoundsInScreen(it) }
+            await("下载文件夹") { control(folder)?.isFocused == true }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("单集播放") { control("播放")?.isFocused == true && control("查看在线") != null }
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            await("播放右侧的查看在线") { control("查看在线")?.isFocused == true }
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("单集在线详情") { vm.page == Page.DETAIL && control("离线播放")?.isFocused == true }
+            assertNull(vm.viewing)
+            key(KeyEvent.KEYCODE_BACK)
+            await("回到查看在线") { vm.page == Page.SAVED && control("查看在线")?.isFocused == true }
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+            await("第二集主按钮") { control("继续")?.isFocused == true }
+            key(KeyEvent.KEYCODE_DPAD_UP)
+            await("第一集主按钮") { control("播放")?.isFocused == true && vm.focusedDownload == meta.downloadId }
+            key(KeyEvent.KEYCODE_BACK)
+            await("回到原文件夹") { control(folder)?.isFocused == true }
+            longPress(folder)
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("在线选集") { control("离线播放")?.isFocused == true && control("在线播放") != null }
+            val neighbor = bounds("收藏").centerX()
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            await("第二个按钮") { control("下载")?.isFocused == true }
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            await("第三个按钮") { control("在线播放")?.isFocused == true }
+            // 旧版文字展开动画需要 182 ms，等动画结束再测，允许图标本身轻微缩放。
+            SystemClock.sleep(300)
+            val icon = bounds("在线播放")
+            assertTrue("在线图标应保持正方形 $icon", icon.width() in 1..(icon.height() + 2))
+            assertTrue("收藏按钮不应被推开", bounds("收藏").centerX() in (neighbor - 2)..(neighbor + 2))
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("在线播放") { vm.page == Page.PLAYER && vm.viewing?.choice?.film?.key == meta.film().key }
+            scenario.onActivity {
+                val playing = requireNotNull(vm.viewing)
+                assertNull(playing.saved)
+                assertFalse(playing.downloadsOnly)
+                vm.leavePlayer()
+            }
         }
     }
 
