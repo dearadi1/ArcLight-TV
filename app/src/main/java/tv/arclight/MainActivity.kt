@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
 import tv.arclight.data.Choice
 import tv.arclight.data.incomingSiteFile
 import tv.arclight.download.Quality
@@ -121,6 +122,16 @@ class MainActivity : ComponentActivity() {
 val LocalDownload = staticCompositionLocalOf<(List<Choice>, Quality) -> Unit> { error("No download handler") }
 
 @Composable
+private fun PrepareLaunch(vm: Theater, intro: LaunchIntro) {
+    LaunchedEffect(vm, intro) {
+        // 先提交静态字标，再在遮罩下排版。索引异常时仍能进入首页，迟到的数据照常更新。
+        withFrameNanos { }
+        withTimeoutOrNull(2_000L) { vm.awaitHomeSnapshot() }
+        intro.prepareHome = true
+    }
+}
+
+@Composable
 private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) {
     RemoteInput()
     val config by vm.sources.collectAsStateWithLifecycle()
@@ -163,11 +174,10 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
     val tabs = remember { TabNavigation() }
     val travel = remember { Travel() }
     val motion = !(config?.reducedMotion ?: vm.app.profile.limited)
-    val intro = launch.takeIf { it.active && motion && vm.page == Page.HOME }
-    // Fetch chart data from the outset. Only inflate the heavy home shelves
-    // once the complete wordmark is stationary, before it moves into the bar.
+    val intro = launch.takeIf { it.active && config?.reducedMotion != true && vm.page == Page.HOME }
     if (vm.page == Page.HOME) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshCharts(automatic = true) }
-    val reveal = intro != null && !intro.prepareHome
+    if (intro != null && config != null) PrepareLaunch(vm, intro)
+    val waitingForHome = intro != null && !intro.prepareHome
     if (config != null && intro == null && launch.active) SideEffect { launch.active = false }
     val layout = windowLayout()
     val tvBrowsing = !layout.portrait && vm.page != Page.PLAYER && remoteScreen()
@@ -196,8 +206,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
         }
             .trackTravel(travel).then(shortcut).background(Night)) {
             val settings = config
-            // Keep layout, focus and image loading live while the scene is hidden,
-            // but don't submit the home textures until the fade actually begins.
+            // 静态字标遮住首屏首次绘制。动画开始后到渐显前，暂停提交首页纹理。
             val pageLayer = if (intro == null) Modifier else Modifier.drawWithContent {
                 if (intro.homeVisible) drawContent()
             }.graphicsLayer {
@@ -206,13 +215,13 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
             }
             val softened = if (confirmExit && !vm.app.profile.limited) Modifier.blur(7.dp) else Modifier
             Box(Modifier.matchParentSize().then(pageLayer).then(softened)) {
-                if (!reveal && vm.page != Page.PLAYER && settings != null) {
+                if (!waitingForHome && vm.page != Page.PLAYER && settings != null) {
                     WallpaperSurface(settings.wallpaper, Modifier.matchParentSize().drawWithContent {
                         if (!wallpaperCovered.value) drawContent()
                     })
                 }
                 when {
-                    reveal -> Spacer(Modifier.matchParentSize().focusRequester(rememberInitialFocus()).focusable())
+                    waitingForHome -> Spacer(Modifier.matchParentSize().focusRequester(rememberInitialFocus()).focusable())
                     settings == null -> if (intro == null) Wordmark(Modifier.align(Alignment.Center))
                     vm.page == Page.PLAYER -> vm.viewing?.let { PlayerPage(vm, it) }
                     else -> {
@@ -294,7 +303,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                 }
                 CardMenuOverlay(cards)
             }
-            if (intro != null) LaunchArtwork(intro, settings != null, Modifier.matchParentSize())
+            if (intro != null) LaunchArtwork(intro, Modifier.matchParentSize())
             ReleaseReminder(vm, blocked = intro != null || vm.busy || confirmExit || closing || cards.showing ||
                 vm.remote.panel || vm.showingQueue || vm.queueVersions.isNotEmpty() || vm.preview != null || vm.siteExport != null ||
                 vm.queueText.isNotEmpty() || (vm.page == Page.SEARCH && vm.search.running) ||

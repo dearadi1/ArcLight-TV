@@ -6,9 +6,11 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -97,7 +100,9 @@ class Theater(application: Application) : AndroidViewModel(application) {
     val settings get() = sources.value ?: Settings()
     internal var detailPreview: DetailPreview? = null
     internal val inspector by lazy { tv.arclight.playback.TrackInspector(app) }
+    private val libraryLoaded = CompletableDeferred<Unit>()
     val library = app.library.all().onStart { app.library.trimHistory() }
+        .onEach { libraryLoaded.complete(Unit) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val offline = app.offline
     val staged get() = File(app.filesDir, "incoming.json")
@@ -177,6 +182,13 @@ class Theater(application: Application) : AndroidViewModel(application) {
     }
 
     private var lastChartLoad: Long? = null
+
+    // 空片库也算读取完成。只等首屏所需的本机快照，联网刷新和图片加载仍可继续。
+    internal suspend fun awaitHomeSnapshot() {
+        libraryLoaded.await()
+        offline.snapshot()
+        snapshotFlow { chartSnapshotReady }.first { it }
+    }
 
     fun refreshCharts(automatic: Boolean = false) {
         if (page != Page.HOME || chartJob?.isActive == true) return

@@ -151,28 +151,39 @@ class LaunchAndPlayerTest {
         assertEquals(path.pose(2f), old)
     }
 
-    @Test fun aLateFrameMissingLayoutOrFocusLossCannotSkipTheMovement() {
+    @Test fun aSlowFirstLayoutKeepsTheStaticLogoThenStartsTheEntireReveal() {
         val clock = LaunchTimeline()
         fun frame(ms: Long, route: LaunchPath? = null) = clock.frame(ms * 1_000_000, route)
-        frame(5000)
-        frame(9500)
-        assertTrue(clock.revealMs <= 34f)
-        assertFalse(clock.prepareHome)
-        repeat(200) { frame(9520L + it * 20) }
-        assertTrue(clock.prepareHome)
-        frame(20000)
+        repeat(200) { frame(it * 250L) }
+        assertEquals(-INTRO_BLEND_MS.toFloat(), clock.revealMs)
+        assertFalse(clock.moving)
+        frame(55_000, path)
+        assertEquals(-INTRO_BLEND_MS.toFloat(), clock.revealMs)
+        for (i in 1..12) frame(55_000 + i * 10L, path)
+        assertEquals(0f, clock.revealMs)
+        frame(59_000, path)
+        assertEquals(34f, clock.revealMs)
         assertEquals(0f, clock.travel)
+    }
+
+    @Test fun losingFocusOrLayoutDuringFlightDoesNotAdvanceTheClock() {
+        val clock = LaunchTimeline()
+        fun frame(ms: Long, route: LaunchPath? = path) = clock.frame(ms * 1_000_000, route)
+        for (i in 0..INTRO_MOVE_MS / 10) frame(i * 10L)
+        assertTrue(clock.moving)
         clock.resume()
-        frame(30000, path)
+        frame(30_000)
         assertEquals(0f, clock.travel)
-        frame(30010, path)
+        frame(30_010)
+        frame(30_020, null)
+        frame(35_000)
         assertEquals(10f / INTRO_TRAVEL_MS, clock.travel, .0001f)
         assertFalse(clock.finished)
-        for (n in 2..410) frame(30000L + n * 10, path)
+        for (n in 1..410) frame(35_000L + n * 10)
         assertTrue(clock.finished)
     }
 
-    @Test fun homeIsPreparedDuringTheHoldAndNormalTimingDoesNotDependOnFrameRate() {
+    @Test fun revealAndFlightTimingDoesNotDependOnFrameRate() {
         assertTrue(INTRO_MS in 1800..2300)
         assertTrue(INTRO_TRAVEL_MS in 700..900)
         for (rate in listOf(30, 60, 90, 120)) {
@@ -180,8 +191,8 @@ class LaunchAndPlayerTest {
             for (i in 0..rate * 7) {
                 val now = i * 1_000_000_000L / rate
                 clock.frame(now, path)
-                if (now < INTRO_HOME_MS * 1_000_000L) assertFalse(clock.prepareHome)
-                else assertTrue(clock.prepareHome)
+                if (now < INTRO_BLEND_MS * 1_000_000L) assertTrue(clock.revealMs < 0f)
+                else assertTrue(clock.revealMs >= 0f)
                 if (now <= INTRO_MOVE_MS * 1_000_000L) assertEquals(LaunchPose(), path.pose(clock.travel))
                 if (clock.finished) {
                     assertTrue(now / 1_000_000 in INTRO_MS.toLong()..INTRO_MS + 60L)

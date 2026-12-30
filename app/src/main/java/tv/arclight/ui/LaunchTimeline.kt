@@ -6,8 +6,9 @@ import androidx.compose.ui.geometry.Size
 import kotlin.math.atan2
 import kotlin.math.min
 
-internal const val INTRO_HOME_MS = 900
-internal const val INTRO_MOVE_MS = 1080
+internal const val INTRO_BLEND_MS = 120
+private const val INTRO_REVEAL_MS = 900
+internal const val INTRO_MOVE_MS = INTRO_BLEND_MS + 1080
 internal const val INTRO_TRAVEL_MS = 820
 internal const val INTRO_MS = INTRO_MOVE_MS + INTRO_TRAVEL_MS
 private const val NANOS_PER_MS = 1_000_000L
@@ -61,13 +62,11 @@ internal class LaunchPath(screen: Size, target: Rect) {
     }
 }
 
-/** Ignore background time and never make up a stall by jumping ahead.
- * Limit individual time steps, while allowing normal 30/60/90/120 Hz timing. */
+/** 静态字标与星光交接后从零展开。等待布局或失焦的时间不计入动画，慢帧也不追赶。 */
 internal class LaunchTimeline {
     private var last: Long? = null
     private var elapsed = 0L
-    val revealMs get() = elapsed.coerceAtMost(INTRO_HOME_MS * NANOS_PER_MS).toFloat() / NANOS_PER_MS
-    val prepareHome get() = elapsed >= INTRO_HOME_MS * NANOS_PER_MS
+    val revealMs get() = (elapsed.toFloat() / NANOS_PER_MS - INTRO_BLEND_MS).coerceAtMost(INTRO_REVEAL_MS.toFloat())
     val moving get() = elapsed >= INTRO_MOVE_MS * NANOS_PER_MS
     val finished get() = elapsed >= INTRO_MS * NANOS_PER_MS
     val travel get() = (elapsed - INTRO_MOVE_MS * NANOS_PER_MS).coerceAtLeast(0L).toFloat() /
@@ -76,12 +75,12 @@ internal class LaunchTimeline {
     fun resume() { last = null }
 
     fun frame(now: Long, path: LaunchPath?) {
+        if (path == null) {
+            resume()
+            return
+        }
         val step = (now - (last ?: now)).coerceIn(0L, 34 * NANOS_PER_MS)
         last = now
-        if (!moving) {
-            elapsed = (elapsed + step).coerceAtMost(INTRO_MOVE_MS * NANOS_PER_MS)
-        } else if (path != null) {
-            elapsed = (elapsed + step).coerceAtMost(INTRO_MS * NANOS_PER_MS)
-        }
+        elapsed = (elapsed + step).coerceAtMost(INTRO_MS * NANOS_PER_MS)
     }
 }

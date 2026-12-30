@@ -3,7 +3,7 @@
     <string name="channel_name">离线下载</string>
     <style name="ArcBase" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowFullscreen">true</item>
-        <item name="android:windowBackground">#08090C</item>
+        <item name="android:windowBackground">@drawable/launch_window</item>
         <item name="android:colorAccent">#B8F780</item>
         <item name="android:fontFamily">sans</item>
     </style>
