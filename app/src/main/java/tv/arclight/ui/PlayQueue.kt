@@ -58,7 +58,7 @@ internal fun QueueAction(vm: Theater, modifier: Modifier = Modifier) {
         }
         if (count > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp)
             .background(Accent, Pill).height(16.dp).widthIn(min = 16.dp).padding(horizontal = 4.dp), Alignment.Center) {
-            Label(count.toString(), 10, OnLight, true)
+            Label(count.toString(), size = 10, color = OnLight, bold = true)
         }
     }
 }
@@ -123,8 +123,9 @@ internal fun QueueSheet(vm: Theater, active: Playback? = null, close: () -> Unit
                     val first = rememberInitialFocus(items.firstOrNull()?.id, seriesKey)
                     Row(Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 9.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Label("待播列表", 21, Ink, true)
-                        if (items.isNotEmpty()) Label("${items.size} 项", 14, Muted, modifier = Modifier.padding(start = 10.dp))
+                        Label("待播列表", size = 21, color = Ink, bold = true)
+                        if (items.isNotEmpty()) Label("${items.size} 项", size = 14, color = Muted,
+                            modifier = Modifier.padding(start = 10.dp))
                         Spacer(Modifier.weight(1f))
                         QueueButton("关闭待播列表", Mark.CLOSE, Modifier.focusAt(first, items.isEmpty() && series == null), close)
                     }
@@ -133,8 +134,8 @@ internal fun QueueSheet(vm: Theater, active: Playback? = null, close: () -> Unit
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             Symbol(Mark.QUEUE, Accent, 35.dp)
-                            Label("暂无待播影片", 17, bold = true)
-                            Label("长按影片卡片，选择「加入待播列表」", 13, Secondary, lines = 2)
+                            Label("暂无待播影片", size = 17, bold = true)
+                            Label("长按影片卡片，选择「加入待播列表」", size = 13, color = Secondary, lines = 2)
                         }
                     } else {
                         val text = when {
@@ -143,7 +144,7 @@ internal fun QueueSheet(vm: Theater, active: Playback? = null, close: () -> Unit
                             plan.atEnd && series == null -> "本集结束后暂停，待播顺序将保留"
                             else -> ""
                         }
-                        if (text.isNotBlank()) Label(text, 13, if (error.isEmpty()) Secondary else Warn, lines = 2,
+                        if (text.isNotBlank()) Label(text, size = 13, color = if (error.isEmpty()) Secondary else Warn, lines = 2,
                             modifier = Modifier.padding(start = 6.dp, bottom = 10.dp))
                         val list = rememberLazyListState()
                         LaunchedEffect(items.firstOrNull()?.id) { list.scrollToItem(0) }
@@ -225,9 +226,9 @@ private fun PlayingSeries(
                     Modifier.align(Alignment.BottomStart).height(3.dp), Accent)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Label("$state  ·  ${choice.episode.label} / 共 $count 集", 12, Accent, true)
-                Label(choice.film.title, 17, Ink, true)
-                Label(if (queued > 0) "$following  ·  $queued 集待播" else following, 13, Secondary)
+                Label("$state  ·  ${choice.episode.label} / 共 $count 集", size = 12, color = Accent, bold = true)
+                Label(choice.film.title, size = 17, color = Ink, bold = true)
+                Label(if (queued > 0) "$following  ·  $queued 集待播" else following, size = 13, color = Secondary)
             }
             Box(Modifier.graphicsLayer { rotationZ = if (open) -90f else 90f }) {
                 Symbol(Mark.CHEVRON, if (focused) Accent else Muted, 18.dp)
@@ -249,7 +250,7 @@ private fun SeriesPriority(player: Playback) {
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     val tint = if (focused) OnLight else if (selectedMode) Accent else Secondary
                     if (selectedMode) Symbol(Mark.CHECK, tint, 15.dp)
-                    Label(if (series) "本剧优先" else "待播优先", 14, tint, true)
+                    Label(if (series) "本剧优先" else "待播优先", size = 14, color = tint, bold = true)
                 }
             }
         }
@@ -291,15 +292,15 @@ private fun QueueEntry(
                     showTitle = false, localOnly = item.local, alignment = BiasAlignment(0f, -.45f))
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(.42f), .32f to Color.Black.copy(.12f), 1f to Color(0xEA06090F))))
-                Label(heading, 13, Ink, true, modifier = Modifier.padding(16.dp, 12.dp))
+                Label(heading, size = 13, color = Ink, bold = true, modifier = Modifier.padding(16.dp, 12.dp))
                 Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(15.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.size(37.dp).background(if (focused) Accent else Ink, Pill), Alignment.Center) {
                         Symbol(Mark.PLAY, OnLight, 20.dp)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Label(item.film.title, 19, Ink, true)
-                        Label(meta, 13, Ink.copy(.85f))
+                        Label(item.film.title, size = 19, color = Ink, bold = true)
+                        Label(meta, size = 13, color = Ink.copy(.85f))
                     }
                 }
                 if (focused) Box(Modifier.matchParentSize().border(2.dp, Accent, RoundedCornerShape(16.dp)))
@@ -314,8 +315,8 @@ private fun QueueEntry(
                         }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Label(item.film.title, 16, Ink, true)
-                        Label(meta, 13, Secondary)
+                        Label(item.film.title, size = 16, color = Ink, bold = true)
+                        Label(meta, size = 13, color = Secondary)
                     }
                 }
             }
@@ -342,10 +343,10 @@ internal fun QueueVersionSheet(vm: Theater) {
                 Tile(Modifier.fillMaxWidth().focusAt(first, index == 0), 13.dp, GlassCardFill,
                     reflective = true, zoom = 1.02f, click = { close(); vm.addToQueue(film) }) {
                     Column(Modifier.padding(13.dp)) {
-                        Label(film.title, 16, bold = true)
+                        Label(film.title, size = 16, bold = true)
                         val specs = remember(film, vm.settings.tracks) { vm.listingInfo(film).label }
                         Label(listOf(film.siteName, film.description, specs).filter(String::isNotBlank)
-                            .joinToString("  ·  "), 13, Secondary, lines = 2)
+                            .joinToString("  ·  "), size = 13, color = Secondary, lines = 2)
                     }
                 }
             }

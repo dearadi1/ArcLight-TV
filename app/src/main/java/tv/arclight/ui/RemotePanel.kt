@@ -135,7 +135,7 @@ internal fun PauseRemoteCode(hub: RemoteHub, modifier: Modifier) {
                 if (showLabel) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Symbol(Mark.QR, Accent, 15.dp)
-                        Label("扫码遥控", 13, bold = true)
+                        Label("扫码遥控", size = 13, bold = true)
                     }
                 }
             }
@@ -158,14 +158,14 @@ private fun PairingCode(hub: RemoteHub) {
             PairingImage(hub, size, "手机遥控连接码")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Symbol(Mark.CLOCK, Accent, 14.dp)
-                Label("单次有效 · ${hub.seconds} 秒", 13, Accent, bold = true)
+                Label("单次有效 · ${hub.seconds} 秒", size = 13, color = Accent, bold = true)
             }
         } else {
             Column(Modifier.size(size), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
                 Symbol(Mark.QR, Muted, 36.dp)
-                Label("连接码已失效", 14, Secondary)
-                Action("生成新码", Mark.REFRESH, small = true, keepLabel = true, onClick = hub::renew)
+                Label("连接码已失效", size = 14, color = Secondary)
+                Action("生成新码", mark = Mark.REFRESH, small = true, keepLabel = true, onClick = hub::renew)
             }
         }
     }
@@ -174,32 +174,35 @@ private fun PairingCode(hub: RemoteHub) {
 @Composable
 private fun PairingInfo(address: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Label("手机连上同一网络后扫码", 17, bold = true, lines = 2)
+        Label("手机连上同一网络后扫码", size = 17, bold = true, lines = 2)
         Row(Modifier.fillMaxWidth().glass(13.dp).padding(12.dp, 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Symbol(Mark.LINK, Accent, 20.dp)
             Column(Modifier.weight(1f)) {
-                Label("$address/", 15, Ink, bold = true, lines = 2)
-                Label("已连接过的手机可用收藏的网址重连", 12, Secondary, lines = 2)
+                Label("$address/", size = 15, color = Ink, bold = true, lines = 2)
+                Label("已连接过的手机可用收藏的网址重连", size = 12, color = Secondary, lines = 2)
             }
         }
-        Label("访客可以找片和点播，管理权限需要单独开启。连接未加密，请只在可信网络使用。", 14, Secondary, lines = 4)
+        Label("访客可以找片和点播，管理权限需要单独开启。连接未加密，请只在可信网络使用。", size = 14, color = Secondary, lines = 4)
     }
 }
 
 @Composable
 internal fun RemotePanel(hub: RemoteHub) {
     if (!hub.panel) return
+    val startRemote = rememberLocalNetworkAction {
+        if (hub.enabled) hub.open() else hub.setServiceEnabled(true)
+    }
     if (!hub.enabled) {
         Sheet("开启手机遥控？", hub::dismiss) {
             Row(Modifier.fillMaxWidth().glass(13.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Symbol(Mark.QR, Accent, 26.dp)
-                Label("弧光在前台时，同一网络的手机可以扫码点播。连接未加密，请只在可信网络使用。", 15, Secondary, lines = 5)
+                Label("弧光在前台时，同一网络的手机可以扫码点播。连接未加密，请只在可信网络使用。", size = 15, color = Secondary, lines = 5)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action("取消", modifier = Modifier.focusRequester(rememberInitialFocus()), onClick = hub::dismiss)
-                Action("开启并显示二维码", Mark.QR, primary = true, keepLabel = true) { hub.setServiceEnabled(true) }
+                Action("开启并显示二维码", mark = Mark.QR, primary = true, keepLabel = true, onClick = startRemote)
             }
         }
         return
@@ -210,16 +213,16 @@ internal fun RemotePanel(hub: RemoteHub) {
     Sheet(if (managing) "管理手机" else "手机遥控", back, 660.dp) {
         val first = rememberInitialFocus(managing, hub.address, hub.error)
         if (hub.error.isNotEmpty()) {
-            Label(hub.error, 16, Secondary, lines = 2)
-            Action("重试", Mark.REFRESH, Modifier.focusRequester(first), keepLabel = true, onClick = hub::open)
+            Label(hub.error, size = 16, color = Secondary, lines = 2)
+            Action("重试", modifier = Modifier.focusRequester(first), mark = Mark.REFRESH, keepLabel = true, onClick = startRemote)
         } else if (hub.address.isEmpty()) {
-            Label("正在连接局域网…", 16, Secondary)
+            Label("正在连接局域网…", size = 16, color = Secondary)
             Action("收起", modifier = Modifier.focusRequester(first), onClick = hub::dismiss)
         } else if (managing) {
             Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Label("管理者可导出含请求头的片源、查看和删除自选背景。只信任自己的手机，已信任的浏览器 30 天内可免扫码恢复管理权限。", 14, Secondary, lines = 5)
-                if (hub.devices.isEmpty()) Label("尚无手机连接", 16)
+                Label("管理者可导出含请求头的片源、查看和删除自选背景。只信任自己的手机，已信任的浏览器 30 天内可免扫码恢复管理权限。", size = 14, color = Secondary, lines = 5)
+                if (hub.devices.isEmpty()) Label("尚无手机连接", size = 16)
                 hub.devices.forEach { device ->
                     key(device.peer) {
                         val role = when {
@@ -230,8 +233,9 @@ internal fun RemotePanel(hub: RemoteHub) {
                         Column(Modifier.fillMaxWidth().glass(13.dp).padding(13.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Label(device.peer.name + "  ·  " + role, 15, bold = true, lines = 2, modifier = Modifier.weight(1f))
-                                Label(if (device.online) "在线" else "离线", 13, if (device.online) Accent else Muted)
+                                Label(device.peer.name + "  ·  " + role, size = 15, bold = true, lines = 2,
+                                    modifier = Modifier.weight(1f))
+                                Label(if (device.online) "在线" else "离线", size = 13, color = if (device.online) Accent else Muted)
                             }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 if (!device.manager) Action("允许管理", small = true) { hub.grant(device, true) }

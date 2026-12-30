@@ -234,7 +234,7 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
                 })
                 if (showClock) Spacer(Modifier.width(12.dp))
             }
-            if (showClock) Label(wallTime(), 17, Ink, true, spacing = .45f)
+            if (showClock) Label(wallTime(), size = 17, color = Ink, bold = true, spacing = .45f)
         }
         Box(Modifier.align(Alignment.Center)
             .glass(fill = Color(0xA614161D)).padding(4.dp).height(if (layout.narrow) 42.dp else 38.dp)) {
@@ -314,7 +314,7 @@ internal fun TvTabMarker(
             }, verticalAlignment = Alignment.CenterVertically) {
                 Symbol(mark, tint, 19.dp)
                 Box(Modifier.width(room), contentAlignment = Alignment.CenterEnd) {
-                    Label(page.label, 15, tint, true, modifier = Modifier.requiredWidth(31.dp))
+                    Label(page.label, size = 15, color = tint, bold = true, modifier = Modifier.requiredWidth(31.dp))
                 }
             }
         }
@@ -349,7 +349,7 @@ private fun TouchTabFace(mark: Mark, label: String, active: Boolean, focused: Bo
         Box(Modifier.width(expansion).graphicsLayer {
             alpha = ((expansion.value - 14f) / 25f).coerceIn(0f, 1f)
         }, Alignment.CenterEnd) {
-            Label(label, 15, tint, true, modifier = Modifier.requiredWidth(31.dp).clearAndSetSemantics { })
+            Label(label, size = 15, color = tint, bold = true, modifier = Modifier.requiredWidth(31.dp).clearAndSetSemantics { })
         }
     }
 }
@@ -381,7 +381,7 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
                 QueueAction(vm)
                 Spacer(Modifier.width(10.dp))
             }
-            Label(wallTime(), 16, Ink, true, spacing = .45f)
+            Label(wallTime(), size = 16, color = Ink, bold = true, spacing = .45f)
         }
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Night.copy(.85f), Night)))
@@ -432,7 +432,7 @@ private fun PhoneNavigation(vm: Theater, downloading: Boolean, intro: LaunchIntr
                             }, horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                             Symbol(icon, tint, 20.dp)
-                            Label(page.label, 11, tint, active, modifier = Modifier.clearAndSetSemantics { })
+                            Label(page.label, size = 11, color = tint, bold = active, modifier = Modifier.clearAndSetSemantics { })
                         }
                     }
                 }

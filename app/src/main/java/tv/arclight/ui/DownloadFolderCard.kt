@@ -149,11 +149,11 @@ internal fun DownloadFolderCard(
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Label(folder.title, 18, bold = true)
-                Label(detail, 13, Secondary)
+                Label(folder.title, size = 18, bold = true)
+                Label(detail, size = 13, color = Secondary)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Symbol(mark, accent, 15.dp)
-                    Label(status, 13, accent, true)
+                    Label(status, size = 13, color = accent, bold = true)
                 }
                 if (active != null && running.all { it.percent >= 0f }) {
                     val percent = if (running.size == 1) active.percent else

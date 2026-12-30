@@ -348,7 +348,7 @@ private fun PlayerSession(vm: Theater, viewing: Viewing) {
                     Symbol(Mark.CHEVRON, OnLight, 13.dp)
                 }
                 val hint = if (LocalLayout.current.compact) "" else "按右键"
-                Label(hint + if (shortcut == SkipPart.INTRO) "跳过片头" else "播放下一集", 14, Ink, true)
+                Label(hint + if (shortcut == SkipPart.INTRO) "跳过片头" else "播放下一集", size = 14, color = Ink, bold = true)
             }
         }
         val drawer = pane?.takeUnless { it == PlayerPane.DOWNLOAD || it == PlayerPane.SOURCES || it == PlayerPane.QUEUE }
@@ -417,12 +417,12 @@ private fun PlaybackNotice(c: Playback, visible: Boolean, barsGone: Boolean, con
             Row(Modifier.background(Color(0xAD090A0F), Pill).padding(horizontal = 15.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Symbol(Mark.INFO, Ink, 15.dp)
-                Label(VIDEO_NOTICE, 14, Ink)
+                Label(VIDEO_NOTICE, size = 14, color = Ink)
             }
         }
         val tip = if (confirmExit) PLAYER_EXIT_HINT else c.tip
         if (tip.isNotBlank() && visible) {
-            Label(tip, 14, Ink, true, modifier = Modifier.glass(fill = Color(0xD51A1A21))
+            Label(tip, size = 14, color = Ink, bold = true, modifier = Modifier.glass(fill = Color(0xD51A1A21))
                 .padding(horizontal = 17.dp, vertical = 8.dp))
         }
     }
@@ -450,7 +450,7 @@ private fun PlayerStatus(c: Playback, motion: Boolean) {
         else EnterTransition.None.togetherWith(ExitTransition.None)
     }, label = "playback status") { status ->
         if (status.isNotBlank()) {
-            Label(status, 16, Ink, true, 2, Modifier.glass(fill = Color(0xDD14151B))
+            Label(status, size = 16, color = Ink, bold = true, lines = 2, modifier = Modifier.glass(fill = Color(0xDD14151B))
                 .padding(horizontal = 23.dp, vertical = 13.dp))
         }
     }

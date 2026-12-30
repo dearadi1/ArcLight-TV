@@ -24,6 +24,8 @@
 2. 打开“片源与设置”，从本地文件或网址导入自己的点播配置。在“我的片源”中，点按或左右滑动每行右侧的开关即可单独启停，遥控器聚焦后按确定。点名称或地址不会切换。项目不附片源表。请只播放和保存有权使用的内容。开发调试可用[本机样片服务](#本机测试)。
 3. 在首页选择影片，轻触或按确定打开详情或续播。播放时可双击画面暂停，或用遥控器确定键暂停。详见[播放页操作](docs/player-remote.md)。
 
+Android 17 及以上首次开启手机遥控，或从内网 IP、`.local` 地址导入配置时，请按系统提示允许访问附近的设备。已有局域网片源或使用自定义内网域名时，可在 **片源与设置 → 允许访问局域网片源** 授权。公网片源和离线播放无需该权限。HTTP 明文访问仍需单独允许。
+
 ## 更新与播放偏好
 
 - 在 **片源与设置 → 关于弧光** 查看当前版本，点 **检查更新** 可随时重查。联网版进入前台的非播放页面后会检查 [GitHub 最新正式版](https://github.com/dearadi1/ArcLight-TV/releases/latest)。网页无法返回有效版本时，改用 GitHub 官方 API 核对同一仓库的正式版。成功后显示版本号，本次会话内间隔 12 小时再查。检查失败后 30 分钟重试，也可立即手动重查。检查和下载均不附带片源配置或观看记录。
@@ -192,7 +194,7 @@
 
 ## 构建
 
-本次使用 JDK 17、Gradle 9.6.0、Android Gradle Plugin 9.5.0、Kotlin 2.4.21、Android SDK Platform 37.2 和 Build Tools 36.0.0。最低 API 24，目标 API 36。AndroidX Media3 1.11.1（含轨道探测用的 Inspector），Compose BOM 2026.12.00，TV Material 1.1.0。通过 `desugar_jdk_libs` 2.1.5 在 Android 7 上使用日期和时间接口。完整版本见 [app/build.gradle.kts](app/build.gradle.kts)。
+本次使用 JDK 17、Gradle 9.9.4、Android Gradle Plugin 9.5.0、Kotlin 2.4.21、Android SDK Platform 37.2 和 Build Tools 36.0.0。最低 API 24，目标 API 37。AndroidX Media3 1.11.1（含轨道探测用的 Inspector），Compose BOM 2026.12.00，TV Material 1.1.0，Coil 3.7.0，ZXing 3.6.0。通过 `desugar_jdk_libs` 2.1.5 在 Android 7 上使用日期和时间接口。完整版本见 [app/build.gradle.kts](app/build.gradle.kts)。
 
 安装对应 SDK，设置 `ANDROID_HOME` 或本地 `local.properties` 后在项目目录执行以下命令。
 
@@ -218,9 +220,15 @@ python3 tools/fixture_server.py --port 18758
 adb -s "$DEVICE" reverse tcp:18758 tcp:18758
 adb -s "$DEVICE" install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s "$DEVICE" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+if [ "$(adb -s "$DEVICE" shell getprop ro.build.version.sdk | tr -d '\r')" -ge 37 ]; then
+    adb -s "$DEVICE" shell am instrument -w -e class tv.arclight.ui.LocalNetworkInstrumentedTest tv.arclight.test/androidx.test.runner.AndroidJUnitRunner
+    adb -s "$DEVICE" shell pm grant me.dearadi.yingjian android.permission.ACCESS_LOCAL_NETWORK
+fi
 adb -s "$DEVICE" shell am instrument -w -e arcFixtures true tv.arclight.test/androidx.test.runner.AndroidJUnitRunner
 adb -s "$DEVICE" reverse --remove tcp:18758
 ```
+
+在全新的 Android 17 模拟器上，先验证缺少局域网权限时不会生成连接码，再为后续遥控用例授权。已授权时，未授权场景会跳过。
 
 遥控联调用例见 [RemoteInstrumentedTest.kt](app/src/androidTest/java/tv/arclight/ui/RemoteInstrumentedTest.kt)。建议用空白模拟器，保留上文的样片映射和 `-e arcFixtures true`，在 runner 名之前添加 `-r -e class tv.arclight.ui.RemoteInstrumentedTest`。暂停扫码用例会解码屏幕上的二维码，检查收放控制栏、换码、恢复播放和关闭服务。浏览器用例使用 Android 8 及以上、WebView 92 及以上的测试环境，搜索“海报联调”可复现多页海报、坏图和无图。只提供蜂窝网络的旧模拟器可另加 `-e arcLoopback true`，仅测试 APK 会改用本机回环，此模式不覆盖局域网地址识别、开关界面、暂停扫码和监听端口关闭。检查每个用例的 `INSTRUMENTATION_STATUS_CODE`，只有 0 代表通过。
 

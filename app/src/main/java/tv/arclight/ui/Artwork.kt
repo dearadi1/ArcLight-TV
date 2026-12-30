@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
 import coil3.SingletonImageLoader
@@ -127,7 +128,8 @@ internal fun Cover(
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             listOf(color.copy(.16f), color.copy(.55f), Color(0xEE08090D)))))
         if (showTitle) {
-            Label(film.title, 17, Ink, true, 3, Modifier.align(Alignment.CenterStart).padding(horizontal = 12.dp))
+            Label(film.title, size = 17, color = Ink, bold = true, lines = 3,
+                modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 12.dp))
         }
         OriginalPoster(film.poster, Modifier.matchParentSize(), localOnly = localOnly, alignment = alignment)
     }
@@ -233,7 +235,7 @@ private fun cinemaFrame(photo: ImageBitmap, detail: Boolean, width: Int): ImageB
     val height = width * 9 / 16
     // The opaque base below covers the whole frame. Mark it as such so the
     // renderer can skip blending it against the window during card movement.
-    val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { setHasAlpha(false) }
+    val result = createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { setHasAlpha(false) }
     val canvas = android.graphics.Canvas(result)
     val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
     val rect = android.graphics.Rect(0, 0, width, height)

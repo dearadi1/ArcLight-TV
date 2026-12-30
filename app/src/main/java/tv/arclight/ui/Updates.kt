@@ -116,13 +116,13 @@ internal fun AboutUpdates(releases: ReleaseCheck, install: () -> Unit) {
     }
     LaunchedEffect(releases) { releases.check() }
     val warning = releases.problem != null || releases.failed && update == null
-    Label(releases.description(), 15, if (warning) Warn else Accent, true, lines = 2)
+    Label(releases.description(), size = 15, color = if (warning) Warn else Accent, bold = true, lines = 2)
     if (releases.failed && !releases.checking && update != null) {
-        Label("本次检查失败，上次发现的新版为 ${update.version}", 14, Warn, lines = 2)
+        Label("本次检查失败，上次发现的新版为 ${update.version}", size = 14, color = Warn, lines = 2)
     }
-    if (browserError) Label("未找到浏览器，可在其他设备上查看 GitHub 发版页。", 14, Warn, lines = 2)
+    if (browserError) Label("未找到浏览器，可在其他设备上查看 GitHub 发版页。", size = 14, color = Warn, lines = 2)
     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Action("检查更新", Mark.REFRESH, small = true, keepLabel = true,
+        Action("检查更新", mark = Mark.REFRESH, small = true, keepLabel = true,
             modifier = Modifier.focusRequester(rememberInitialFocus())) {
             browserError = false
             scope.launch { releases.check(force = true) }
@@ -209,19 +209,19 @@ private fun UpdateDialog(
     val layout = LocalLayout.current
     val scroll = rememberScrollState()
     Sheet("发现新版弧光", close, 574.dp, header = {
-        if (!layout.narrow) Label("当前 ${BuildConfig.VERSION_NAME}   →   ", 14, Secondary)
-        Label("v${release.version}", 19, Accent, true)
+        if (!layout.narrow) Label("当前 ${BuildConfig.VERSION_NAME}   →   ", size = 14, color = Secondary)
+        Label("v${release.version}", size = 19, color = Accent, bold = true)
     }) {
         NotesPanel(notes, scroll, Modifier.fillMaxWidth().weight(1f, false))
         val color = if (warning) Warn else Secondary
-        if (layout.narrow) Label(description, 13, color, lines = 3)
+        if (layout.narrow) Label(description, size = 13, color = color, lines = 3)
         Row(Modifier.fillMaxWidth().pageText(scroll), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Action("安装", modifier = Modifier.focusRequester(rememberInitialFocus()), primary = true, onClick = install)
             Action("稍后", onClick = close)
             if (!layout.narrow) {
                 Spacer(Modifier.weight(1f))
-                Label(description, 13, color, lines = 2, modifier = Modifier.widthIn(max = 292.dp))
+                Label(description, size = 13, color = color, lines = 2, modifier = Modifier.widthIn(max = 292.dp))
             }
         }
     }
@@ -233,16 +233,16 @@ private fun NotesPanel(notes: String?, scroll: ScrollState, modifier: Modifier) 
     Column(modifier.glass(14.dp, GlassCardFill).padding(if (compact) 10.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label("本次更新", 15, Accent, true, modifier = Modifier.weight(1f))
+            Label("本次更新", size = 15, color = Accent, bold = true, modifier = Modifier.weight(1f))
             if (scroll.canScrollForward || scroll.canScrollBackward) {
-                Label(if (directionalInput()) "上下翻阅" else "滑动查看更多", 13, Secondary)
+                Label(if (directionalInput()) "上下翻阅" else "滑动查看更多", size = 13, color = Secondary)
             }
         }
         val lines = remember(notes) { notes?.lines().orEmpty() }
         Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
-                notes == null -> Label("正在读取更新说明…", 15, Secondary)
-                notes.isBlank() -> Label("此版本暂无可用的更新说明。", 15, Secondary, lines = 2)
+                notes == null -> Label("正在读取更新说明…", size = 15, color = Secondary)
+                notes.isBlank() -> Label("此版本暂无可用的更新说明。", size = 15, color = Secondary, lines = 2)
                 else -> lines.forEach { line -> NoteLine(line) }
             }
         }
@@ -253,8 +253,8 @@ private fun NotesPanel(notes: String?, scroll: ScrollState, modifier: Modifier) 
 private fun NoteLine(line: String) {
     if (line.startsWith("• ")) {
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Label("•", 16, Accent, true)
-            Label(line.drop(2), 16, Ink, lines = Int.MAX_VALUE)
+            Label("•", size = 16, color = Accent, bold = true)
+            Label(line.drop(2), size = 16, color = Ink, lines = Int.MAX_VALUE)
         }
-    } else Label(line, 16, Ink, lines = Int.MAX_VALUE)
+    } else Label(line, size = 16, color = Ink, lines = Int.MAX_VALUE)
 }

@@ -45,15 +45,16 @@ internal fun PosterCard(
         Box(Modifier.matchParentSize().background(PosterShade))
         val progress = remember(mark) { mark?.posterProgress() }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(8.dp)) {
-            Label(title, if (LocalLayout.current.smallCards || title.length == 7) 13 else 14, Color.White, true,
+            Label(title, size = if (LocalLayout.current.smallCards || title.length == 7) 13 else 14, color = Color.White,
+                bold = true,
                 lines = if (progress == null) 2 else 1)
             if (progress != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (progress.episode.isNotBlank()) {
-                        Label(progress.episode, 12, Secondary, modifier = Modifier.weight(1f, fill = false))
-                        Label("  ·  ", 12, Secondary)
+                        Label(progress.episode, size = 12, color = Secondary, modifier = Modifier.weight(1f, fill = false))
+                        Label("  ·  ", size = 12, color = Secondary)
                     }
-                    Label(progress.time, 12, Secondary)
+                    Label(progress.time, size = 12, color = Secondary)
                 }
                 progress.fraction?.let { fraction ->
                     Spacer(Modifier.height(5.dp))

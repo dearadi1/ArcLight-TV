@@ -261,7 +261,7 @@ internal fun CardMenuOverlay(menu: CardMenuState) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Symbol(option.mark, tint, 18.dp)
-                    Label(option.title, 15, tint, true)
+                    Label(option.title, size = 15, color = tint, bold = true)
                 }
             }
         }

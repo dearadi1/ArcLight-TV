@@ -17,8 +17,8 @@ internal fun TrackSetting(tracks: TrackPreferences, open: () -> Unit) {
     SettingTile(Modifier, open) {
         Row(Modifier.fillMaxWidth().padding(15.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Label("播放偏好", 15, Ink, true)
-                Label(tracks.description, 12, Secondary, lines = 2)
+                Label("播放偏好", size = 15, color = Ink, bold = true)
+                Label(tracks.description, size = 12, color = Secondary, lines = 2)
             }
             Symbol(Mark.CHEVRON, Secondary, 16.dp)
         }
@@ -31,8 +31,8 @@ private fun <T> Choices(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Label(title, 14, Accent, true)
-            Label("·  ${items[current].orEmpty()}", 13, Secondary)
+            Label(title, size = 14, color = Accent, bold = true)
+            Label("·  ${items[current].orEmpty()}", size = 13, color = Secondary)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             items.forEach { (value, label) ->
@@ -64,7 +64,7 @@ internal fun TrackPicker(
             Choices("音轨语言", audio, tracks.audio) { tracks = tracks.copy(audio = it) }
             Label(if (download) "仅调整本次任务。可用画质和语言以媒体文件为准。"
                 else "优先选择符合偏好的同一版本和集数。没有完全匹配的线路时，优先选取接近的画质和可用语言。",
-                13, Secondary, lines = 4)
+                size = 13, color = Secondary, lines = 4)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Action(if (download) "应用" else "保存", primary = true) { save(tracks); close() }
