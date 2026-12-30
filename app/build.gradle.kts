@@ -13,8 +13,8 @@ android {
         applicationId = "me.dearadi.yingjian"
         minSdk = 24
         targetSdk = 37
-        versionCode = 27
-        versionName = "1.0.4"
+        versionCode = 28
+        versionName = "1.0.5"
         testApplicationId = "tv.arclight.test"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
