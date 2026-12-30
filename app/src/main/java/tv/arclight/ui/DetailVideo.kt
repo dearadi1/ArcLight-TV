@@ -17,7 +17,6 @@ import kotlinx.coroutines.delay
 import tv.arclight.Theater
 import tv.arclight.data.Choice
 import tv.arclight.data.MediaInfo
-import tv.arclight.data.advertised
 import tv.arclight.playback.mediaInfo
 import tv.arclight.playback.withVideoHeight
 import tv.arclight.download.SavedItem
@@ -44,11 +43,11 @@ internal fun DetailVideo(
         val currentReport by rememberUpdatedState(report)
         val session = remember {
             DetailPreview(vm.app, choice, saved, diskOnly || saved != null, position) { tracks, height ->
-                // 复用预览已读出的轨道，详情页不再单独请求一遍媒体文件。
-                if (!diskOnly && saved == null) {
+                // 本地副本可能只保留部分轨道，不能把它的规格写入在线缓存。
+                val info = if (!diskOnly && saved == null) {
                     vm.inspector.remember(choice, tracks, height)
-                    currentReport(vm.inspector.known(choice))
-                } else currentReport(tracks.mediaInfo().withVideoHeight(height).withFallback(choice.advertised()))
+                } else tracks.mediaInfo().withVideoHeight(height)
+                if (info != null) currentReport(info)
             }
         }
         var render by remember { mutableStateOf(false) }

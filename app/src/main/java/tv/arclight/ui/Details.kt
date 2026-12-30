@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
@@ -32,9 +33,16 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
     val saved = remember(downloads, choice) { downloads.playbackCopy(choice) }
     val preview = remember(downloads, choice) { downloads.previewCopy(choice, saved) }
     val local = vm.downloadDetail
-    var info by remember(choice, saved?.startedAt) {
-        mutableStateOf(saved?.meta?.selectedTracks ?: vm.inspector.known(choice))
+    val acceptsPreview = remember(choice, preview?.meta, local) {
+        local || preview == null || preview.meta.matchesLine(choice)
     }
+    val advertised = remember(choice) { choice.advertised() }
+    var measured by remember(choice, preview?.request, preview?.startedAt, acceptsPreview) {
+        val tracks = if (acceptsPreview) preview?.meta?.selectedTracks else null
+        mutableStateOf(tracks ?: vm.inspector.measured(choice))
+    }
+    // 只有片源标注时，仍让换源列表用探测到的实际轨道修正它。
+    val currentInfo = remember(measured, advertised) { measured?.withFallback(advertised) }
     val pos = vm.detailPosition(choice, bookmark)
     val first = rememberInitialFocus(film.key)
     var dialog by remember(film.key) { mutableStateOf("") }
@@ -43,7 +51,7 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
         val artwork = rememberCinemaArt(film, settleMs = 150)
         Backdrop(film, Modifier.matchParentSize(), detail = true, art = artwork)
         // 弹窗独立于预览会话，避免关闭弹窗时重启视频。
-        DetailVideo(vm, choice, preview, pos, Modifier.matchParentSize()) { info = it }
+        DetailVideo(vm, choice, preview, pos, Modifier.matchParentSize()) { if (acceptsPreview) measured = it }
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = Edge)
             .padding(top = if (layout.compact) 10.dp else 24.dp)) {
             Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically,
@@ -51,7 +59,7 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                 IconAction("返回", Mark.BACK, small = true) { vm.back() }
                 Spacer(Modifier.weight(1f))
                 val labelWidth = minOf(460.dp, layout.contentWidth - if (local && layout.compact) 219.dp else 155.dp).coerceAtLeast(80.dp)
-                val source = listOf(film.siteName, info.label).filter(String::isNotBlank).joinToString(" · ")
+                val source = listOf(film.siteName, (currentInfo ?: advertised).label).filter(String::isNotBlank).joinToString(" · ")
                 Label(source, if (layout.narrow) 11 else 13, Ink, lines = 2,
                     modifier = Modifier.widthIn(max = labelWidth).glass(12.dp).padding(horizontal = 9.dp, vertical = 3.dp))
                 if (local) {
@@ -124,7 +132,7 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
         }
     }
     when (dialog) {
-        "source" -> AlternativesSheet(vm, choice, close) { candidate, _ -> vm.select(candidate) }
+        "source" -> AlternativesSheet(vm, choice, close, currentInfo) { candidate, _ -> vm.select(candidate) }
         "download" -> DownloadSheet(vm, choice, close)
         "summary" -> SummarySheet(film, local, close)
     }
@@ -149,10 +157,31 @@ fun EpisodeGrid(
 }
 
 @Composable
-fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (Choice, Boolean) -> Unit) {
-    val results = remember { mutableStateListOf<Film>() }
-    var loading by remember { mutableStateOf(true) }
-    var inspect by remember { mutableStateOf<Choice?>(null) }
+private fun rememberLineInfo(
+    vm: Theater, candidate: Choice, local: SavedItem?, canProbe: Boolean, currentInfo: MediaInfo?,
+): MediaInfo {
+    val detected = remember(candidate, local?.request, local?.startedAt) {
+        mutableStateOf(local?.meta?.selectedTracks ?: vm.inspector.known(candidate))
+    }
+    LaunchedEffect(detected, canProbe) {
+        // 只探测用户停留时可见的同集线路，避免快速滚动导致无效请求。
+        if (canProbe && local == null) {
+            delay(220)
+            detected.value = vm.inspector.inspect(candidate)
+        }
+    }
+    // 预览可能在弹窗打开后才读出轨道，较早发出的探测只能补全缺项。
+    return currentInfo?.withFallback(detected.value) ?: detected.value
+}
+
+@Composable
+fun AlternativesSheet(
+    vm: Theater, current: Choice, close: () -> Unit, currentInfo: MediaInfo? = null,
+    choose: (Choice, Boolean) -> Unit,
+) {
+    val results = remember(current.film.key) { mutableStateListOf<Film>() }
+    var loading by remember(current.film.key) { mutableStateOf(true) }
+    var inspect by remember(current) { mutableStateOf<Choice?>(null) }
     LaunchedEffect(current.film.key) {
         withTimeoutOrNull(30_000) { vm.alternatives(current, false).collect { film -> results.add(film) } }
         loading = false
@@ -171,6 +200,7 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
     Sheet("换源与换线", close, 660.dp) {
         Label("${current.film.title}   /   ${current.episode.label}", 15, Secondary)
         val first = rememberInitialFocus()
+        val downloads by vm.offline.browsing.collectAsStateWithLifecycle()
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val foreground = LocalFront.current && lifecycle == Lifecycle.State.RESUMED
         val options = remember(current, results.size) {
@@ -187,15 +217,9 @@ fun AlternativesSheet(vm: Theater, current: Choice, close: () -> Unit, choose: (
                 val candidate = remember(current, film, i) {
                     if (active) current else Choice(film, i, matched ?: 0)
                 }
-                val local = remember(candidate) { vm.offline.entries.value.lineCopy(candidate) }
-                val known = remember(candidate) { local?.meta?.selectedTracks ?: vm.inspector.known(candidate) }
-                val info by produceState(known, candidate, foreground) {
-                    // 只探测用户停留时可见的同集线路，避免快速滚动导致无效请求。
-                    if (foreground && local == null && (matched != null || active)) {
-                        delay(220)
-                        value = vm.inspector.inspect(candidate)
-                    }
-                }
+                val local = remember(candidate, downloads) { downloads.lineCopy(candidate) }
+                val info = rememberLineInfo(vm, candidate, local, foreground && (matched != null || active),
+                    currentInfo = if (active) currentInfo else null)
                 val extra = remember(info, line.name) { info.lineLabel(line.name) }
                 Tile(Modifier.fillMaxWidth().focusAt(first, index == 0), 11.dp, if (active) Color(0xFF364058) else Night, zoom = 1.01f,
                     click = {

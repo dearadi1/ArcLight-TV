@@ -116,18 +116,21 @@ internal class TrackInspector(private val app: ArcLightApp) {
         if (cache.size > 96) cache.remove(cache.keys.first())
     }
 
-    fun remember(choice: Choice, tracks: Tracks, height: Int = 0) {
-        if (tracks.groups.isEmpty()) return
-        val key = key(choice) ?: return
+    fun remember(choice: Choice, tracks: Tracks, height: Int = 0): MediaInfo? {
+        if (tracks.groups.isEmpty()) return null
         val measured = tracks.mediaInfo().withVideoHeight(height)
+        val key = key(choice) ?: return measured
         // 播放器只报告默认轨、或尚未解出画面时，保留探测到的规格。
-        publish(key, cached(key)?.info?.let(measured::withFallback) ?: measured)
+        val info = cached(key)?.info?.let(measured::withFallback) ?: measured
+        publish(key, info)
+        return info
     }
 
+    fun measured(choice: Choice) = key(choice)?.let { cached(it)?.info ?: pending[it]?.master }
+
     fun known(choice: Choice): MediaInfo {
-        val info = key(choice)?.let { cached(it)?.info ?: pending[it]?.master }
         val advertised = choice.advertised()
-        return info?.withFallback(advertised) ?: advertised
+        return measured(choice)?.withFallback(advertised) ?: advertised
     }
 
     private suspend fun probe(choice: Choice, key: Key) {

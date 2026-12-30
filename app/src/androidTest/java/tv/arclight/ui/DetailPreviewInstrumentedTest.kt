@@ -215,7 +215,7 @@ class DetailPreviewInstrumentedTest {
         val prefs = app.sources.state.filterNotNull().first()
         assumeTrue(prefs.sites.all { it.api.host == "127.0.0.1" })
         val film = Film("alpha", "样片", UUID.randomUUID().toString(), "测试信号", summary = "简介测试",
-            lines = listOf(Line("HLS", listOf(Episode("第01集", "$base/clip/index.m3u8")))))
+            lines = listOf(Line("HLS", listOf(Episode("第01集", "$base/multi/levels.m3u8")))))
         try {
             if (!prefs.allowHttp) {
                 app.sources.allowHttp(true)
@@ -228,6 +228,12 @@ class DetailPreviewInstrumentedTest {
                     vm.select(Choice(film, 0, 0))
                     vm.open(Page.DETAIL)
                 }
+                // 先打开弹窗，再等静音预览读出双画质、字幕和音轨。
+                val expected = "720p/360p · 字幕 中文 · 音轨 中文/英语"
+                tap("换源")
+                until(10_000) { button(expected)?.let { it == button("当前线路") } == true }
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                until { button("样片 · $expected") != null }
                 fun preview() = texture(window.decorView)
                 var original: TextureView? = null
                 until(10_000) {
