@@ -14,6 +14,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import tv.arclight.ArcLightApp
 import tv.arclight.MainActivity
 import tv.arclight.Page
 import tv.arclight.Theater
@@ -46,11 +51,15 @@ class HomeExitInstrumentedTest {
         fail("Missing control $label (focused=$focused)")
     }
 
-    @Test fun rapidTabChangesKeepTheLastDestinationFocused() {
+    private fun requireTv() {
         val config = instrumentation.targetContext.resources.configuration
         org.junit.Assume.assumeTrue(config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
             (config.touchscreen == Configuration.TOUCHSCREEN_NOTOUCH ||
                 config.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION))
+    }
+
+    @Test fun rapidTabChangesKeepTheLastDestinationFocused() {
+        requireTv()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             expect("首页")
             key(KeyEvent.KEYCODE_DPAD_UP)
@@ -78,6 +87,47 @@ class HomeExitInstrumentedTest {
             key(KeyEvent.KEYCODE_DPAD_DOWN)
             key(KeyEvent.KEYCODE_TV_CONTENTS_MENU)
             expect("片库", focused = true)
+        }
+    }
+
+    private fun heldArrow(code: Int, repeats: Int) {
+        val start = SystemClock.uptimeMillis()
+        for (repeat in 0..repeats) {
+            instrumentation.sendKeySync(KeyEvent(start, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, repeat))
+            SystemClock.sleep(40)
+        }
+        instrumentation.sendKeySync(KeyEvent(start, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
+    }
+
+    @Test fun singleAndHeldArrowsCanReverseWithOrWithoutMotion() = runBlocking<Unit> {
+        requireTv()
+        val store = (instrumentation.targetContext.applicationContext as ArcLightApp).sources
+        val settings = store.state.filterNotNull()
+        val original = settings.first().reducedMotion
+        suspend fun changeMotion(reduced: Boolean) {
+            store.reducedMotion(reduced)
+            withTimeout(5_000) { settings.first { it.reducedMotion == reduced } }
+        }
+        try {
+            for (reduced in listOf(false, true)) {
+                changeMotion(reduced)
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    expect("首页")
+                    key(KeyEvent.KEYCODE_DPAD_UP)
+                    key(KeyEvent.KEYCODE_TV_CONTENTS_MENU)
+                    expect("首页", focused = true)
+                    key(KeyEvent.KEYCODE_DPAD_RIGHT)
+                    expect("搜索", focused = true)
+                    heldArrow(KeyEvent.KEYCODE_DPAD_RIGHT, 2)
+                    heldArrow(KeyEvent.KEYCODE_DPAD_LEFT, 1)
+                    expect("片库", focused = true)
+                    expect("我的收藏")
+                    heldArrow(KeyEvent.KEYCODE_DPAD_LEFT, 1)
+                    expect("首页", focused = true)
+                }
+            }
+        } finally {
+            changeMotion(original)
         }
     }
 

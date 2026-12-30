@@ -6,6 +6,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TabShortcutTest {
+    @Test fun theTvMarkerNeverLosesItsLabelDuringSlidesAndReversals() {
+        val path = (0..320) + (320 downTo 155) + (155..400) + (400 downTo 0)
+        for (step in path) {
+            val position = step / 100f
+            val weights = (0..4).map { tabWeight(it, position) }
+            assertEquals(1f, weights.sum(), .0001f)
+            assertTrue(weights.max() >= .5f)
+            assertTrue(weights.count { it > 0f } <= 2)
+            if (step % 100 == 0) assertEquals(1f, weights[step / 100])
+        }
+    }
+
+    @Test fun theLabelHandoffStartsAtTheVisiblePositionEvenAfterSeveralQuickKeys() {
+        val positions = listOf(0f, .21f, .5f, .76f, 1.1f, 1.25f, 1.12f, .97f, .5f, 0f)
+        val home = positions.map { tabWeight(0, it) }
+        assertEquals(.5f, home[2])
+        assertTrue(home[1] > home[2] && home[2] > home[3])
+        assertEquals(0f, home[4])
+        assertEquals(home[2], home[8])
+        assertEquals(home.first(), home.last())
+    }
+
     @Test fun bottomTabsMoveByOneScreenInVisualOrderEvenWhenSkippingSeveralTabs() {
         val order = listOf(Page.HOME, Page.SEARCH, Page.LIBRARY, Page.SAVED, Page.SITES)
         for ((i, from) in order.withIndex()) {

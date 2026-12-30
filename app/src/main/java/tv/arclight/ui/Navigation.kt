@@ -40,6 +40,8 @@ import tv.arclight.Theater
 import tv.arclight.download.SavedItem
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlin.math.sign
 
 private val tabs = listOf(Page.HOME to Mark.HOME, Page.SEARCH to Mark.SEARCH, Page.LIBRARY to Mark.LIBRARY,
     Page.SAVED to Mark.SAVE, Page.SITES to Mark.SITES)
@@ -201,15 +203,17 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
     val tv = LocalTvBrowsing.current
     val current = vm.page.tabSlot.coerceAtLeast(0)
     val offset = if (!motion) rememberUpdatedState(current.toFloat()) else animateFloatAsState(current.toFloat(),
-        animationSpec = if (tv) tween(155) else spring(.86f, 600f), label = "active tab")
+        animationSpec = if (tv) spring(1f, 460f) else spring(.86f, 600f), label = "active tab")
     val width = layout.tabWidth
     val room = 39.dp
     val phone = remember { FocusRequester() }
     val queue = remember { FocusRequester() }
     val showPhone = vm.app.online && layout.headerQr
     val showClock = !layout.headerQr || layout.contentWidth >= 628.dp
-    val color = animateColorAsState(if (nav.focused == vm.page) Ink else Color(0x47FFFFFF),
+    val focused = if (tv) nav.focused != null else nav.focused == vm.page
+    val color = animateColorAsState(if (focused) Ink else Color(0x47FFFFFF),
         if (motion) tween(105) else snap(), label = "focus material")
+    val interactions = remember { tabs.map { MutableInteractionSource() } }
     Box(Modifier.fillMaxWidth().safeDrawingPadding().height(layout.header).padding(horizontal = Edge)) {
         Row(Modifier.fillMaxSize().graphicsLayer { alpha = if (layout.width < 515.dp) 0f else 1f }, verticalAlignment = Alignment.CenterVertically) {
             Wordmark(Modifier.weight(1f), intro)
@@ -234,9 +238,12 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
         }
         Box(Modifier.align(Alignment.Center)
             .glass(fill = Color(0xA614161D)).padding(4.dp).height(if (layout.narrow) 42.dp else 38.dp)) {
-            Box(Modifier.width(width + room).fillMaxHeight().graphicsLayer {
-                translationX = width.toPx() * offset.value
-            }.clip(Pill).drawBehind { drawRect(color.value) })
+            val marker = Modifier.width(width + room).fillMaxHeight().graphicsLayer {
+                val stride = if (tv) width.roundToPx().toFloat() else width.toPx()
+                translationX = stride * offset.value
+            }.clip(Pill).drawBehind { drawRect(color.value) }
+            if (tv) TvTabMarker(marker, offset, room, focused, interactions[current])
+            else Box(marker)
             Row(Modifier.onPreviewKeyEvent { event ->
                 val step = when (event.key) {
                     Key.DirectionLeft -> -1
@@ -251,13 +258,8 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
             }.focusGroup()) {
                 tabs.forEachIndexed { i, (page, mark) ->
                     val active = current == i
-                    val source = remember { MutableInteractionSource() }
+                    val source = interactions[i]
                     val pressed by source.collectIsPressedAsState()
-                    val tint = animateColorAsState(when {
-                        active && nav.focused == page -> OnLight
-                        active -> Ink
-                        else -> Color(0xE4EFF0F6)
-                    }, if (motion) tween(120) else snap(), label = "tab text")
                     val size = animateFloatAsState(if (pressed && motion) .9f else 1f, spring(.78f, 680f), label = "tab push")
                     val extra = if (active) room else 0.dp
                     val expansion = if (tv || !motion) extra else animateDpAsState(extra, tween(175), label = "tab label").value
@@ -276,7 +278,8 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
                                 else manager.moveFocus(FocusDirection.Down)
                             } else vm.open(page)
                         }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        TabFace(i, current, mark, page.label, tint, expansion, room, offset.takeIf { tv && motion })
+                        if (tv) TvTabIcon(i, current, mark, offset, room)
+                        else TouchTabFace(mark, page.label, active, nav.focused == page, expansion)
                     }
                 }
             }
@@ -284,24 +287,69 @@ internal fun Navigation(vm: Theater, items: List<SavedItem>, pages: Transition<P
     }
 }
 
+// 两个相邻栏目的权重始终相加为 1。连按和反向都只取当前画面的位置。
+internal fun tabWeight(index: Int, position: Float): Float {
+    val weight = (.5f + (.5f - abs(index - position)) / .7f).coerceIn(0f, 1f)
+    return weight * weight * (3f - 2f * weight)
+}
+
 @Composable
-private fun RowScope.TabFace(
-    index: Int, current: Int, mark: Mark, label: String, tint: State<Color>,
-    expansion: Dp, room: Dp, position: State<Float>?,
+internal fun TvTabMarker(
+    modifier: Modifier, position: State<Float>, room: Dp, focused: Boolean, source: MutableInteractionSource,
 ) {
-    // TV hit boxes get their final widths once. Move icons with the indicator
-    // without remeasuring the header or reading the animation in composition.
-    if (position == null) Symbol(mark, tint.value, 19.dp)
-    else Box(Modifier.graphicsLayer {
-        val space = (index - position.value).coerceIn(0f, 1f)
-        translationX = room.toPx() * (space - if (index > current) 1f else 0f)
-    }) { Symbol(mark, tint.value, 19.dp) }
-    if (index == current && expansion > 14.dp) {
+    val motion = LocalMotion.current
+    val tint by animateColorAsState(if (focused) OnLight else Ink, if (motion) tween(105) else snap(), label = "标记文字")
+    val pressed by source.collectIsPressedAsState()
+    val pressScale = animateFloatAsState(if (pressed && motion) .9f else 1f, spring(.78f, 680f), label = "顶栏按下")
+    // 焦点和读屏仍由下方的五个点击区域管理。文字跟着选中条走，滑动时无需重排顶栏。
+    Box(modifier.clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        tabs.forEachIndexed { index, (page, mark) ->
+            Row(Modifier.graphicsLayer {
+                val offset = position.value
+                val weight = tabWeight(index, offset)
+                alpha = weight
+                translationY = 19.dp.toPx() * (index - offset).sign * (1f - weight)
+                scaleX = pressScale.value * (.84f + .16f * weight)
+                scaleY = scaleX
+            }, verticalAlignment = Alignment.CenterVertically) {
+                Symbol(mark, tint, 19.dp)
+                Box(Modifier.width(room), contentAlignment = Alignment.CenterEnd) {
+                    Label(page.label, 15, tint, true, modifier = Modifier.requiredWidth(31.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvTabIcon(index: Int, current: Int, mark: Mark, position: State<Float>, room: Dp) {
+    // 点击区域立即对准新页面。未选中的图标只在标记外侧显示，不从白色底板上穿过。
+    val anchor = when {
+        index > current -> 1f
+        index == current -> .5f
+        else -> 0f
+    }
+    Box(Modifier.graphicsLayer {
+        val distance = index - position.value
+        alpha = ((abs(distance) - .5f) * 2f).coerceIn(0f, 1f)
+        translationX = room.toPx() * ((if (distance > 0f) 1f else 0f) - anchor) +
+            distance.sign * 10.dp.toPx() * (1f - alpha)
+    }) { Symbol(mark, Color(0xE4EFF0F6), 19.dp) }
+}
+
+@Composable
+private fun TouchTabFace(mark: Mark, label: String, active: Boolean, focused: Boolean, expansion: Dp) {
+    val tint by animateColorAsState(when {
+        active && focused -> OnLight
+        active -> Ink
+        else -> Color(0xE4EFF0F6)
+    }, if (LocalMotion.current) tween(120) else snap(), label = "tab text")
+    Symbol(mark, tint, 19.dp)
+    if (active && expansion > 14.dp) {
         Box(Modifier.width(expansion).graphicsLayer {
-            alpha = if (position != null) (1f - 2f * kotlin.math.abs(index - position.value)).coerceIn(0f, 1f)
-                else ((expansion.value - 14f) / 25f).coerceIn(0f, 1f)
+            alpha = ((expansion.value - 14f) / 25f).coerceIn(0f, 1f)
         }, Alignment.CenterEnd) {
-            Label(label, 15, tint.value, true, modifier = Modifier.requiredWidth(31.dp).clearAndSetSemantics { })
+            Label(label, 15, tint, true, modifier = Modifier.requiredWidth(31.dp).clearAndSetSemantics { })
         }
     }
 }
