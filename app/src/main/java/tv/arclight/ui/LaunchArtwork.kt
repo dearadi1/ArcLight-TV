@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
@@ -24,6 +26,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import tv.arclight.R
@@ -32,10 +35,11 @@ import tv.arclight.R
 internal class LaunchIntro {
     var active by mutableStateOf(false)
     var prepareHome by mutableStateOf(false)
+    var playing by mutableStateOf(false)
     var target by mutableStateOf(Rect.Zero)
     var pose by mutableStateOf(LaunchPose())
-    val homeAlpha by derivedStateOf { 1f - pose.veil }
-    val homeVisible by derivedStateOf { pose.veil < 1f }
+    val homeAlpha by derivedStateOf { if (playing) 1f - pose.veil else 1f }
+    val homeVisible by derivedStateOf { !playing || pose.veil < 1f }
     private var skipping = KeyEvent.KEYCODE_UNKNOWN
 
     fun intercept(event: KeyEvent): Boolean {
@@ -149,9 +153,28 @@ private fun DrawScope.drawFlight(image: ImageBitmap, pose: LaunchPose) {
     }
 }
 
+private fun DrawScope.drawLaunchLight(logo: Painter, light: Painter, time: Float) {
+    val blend = time.part(-INTRO_BLEND_MS.toFloat(), 0f)
+    if (blend < 1f) {
+        val bounds = logo.intrinsicSize
+        translate(center.x - bounds.width / 2, center.y - bounds.height / 2) {
+            with(logo) { draw(bounds, alpha = 1f - blend) }
+        }
+    }
+    if (blend == 0f) return
+    val disappear = time.part(0f, 224f)
+    val side = 288.dp.toPx()
+    scale(1f - .16f * disappear, center) {
+        translate(center.x - side / 2f, center.y - side / 2f) {
+            with(light) { draw(Size(side, side), alpha = blend * (1f - disappear)) }
+        }
+    }
+}
+
 @Composable
-internal fun LaunchArtwork(intro: LaunchIntro, ready: Boolean, modifier: Modifier) {
+internal fun LaunchArtwork(intro: LaunchIntro, modifier: Modifier) {
     val vector = ImageVector.vectorResource(R.drawable.wordmark)
+    val logo = painterResource(R.drawable.wordmark)
     val seed = painterResource(R.drawable.launch_light)
     val strokes = remember(vector) { vector.strokes() }
     val timeline = remember(intro) { LaunchTimeline() }
@@ -161,25 +184,33 @@ internal fun LaunchArtwork(intro: LaunchIntro, ready: Boolean, modifier: Modifie
     val path by rememberUpdatedState(remember(viewport, target) {
         if (viewport.isEmpty() || target.isEmpty) null else LaunchPath(viewport, target)
     })
-    var revealMs by remember(intro) { mutableFloatStateOf(0f) }
+    var revealMs by remember(intro) { mutableFloatStateOf(timeline.revealMs) }
     val focused = LocalWindowInfo.current.isWindowFocused
     DisposableEffect(intro) { onDispose { intro.active = false } }
     val halo = remember { Brush.radialGradient(listOf(Color(0x482771AE), Color(0x152A538F), Color.Transparent),
         center = Offset(0f, 0f), radius = 235f) }
     val light = remember { Brush.radialGradient(listOf(Color.White, Color(0xA786DBFF),
         Color(0x265174FE), Color.Transparent), center = Offset.Zero, radius = 19f) }
-    LaunchedEffect(intro, ready, focused) {
-        if (!ready || !focused) return@LaunchedEffect
-        // Give the first visible frame to the launch light. Start counting
-        // after focus, not while the system still covers the activity.
+    val ready = path != null && flightImage != null
+    LaunchedEffect(intro, intro.prepareHome, ready, focused) {
+        if (!intro.prepareHome || !focused) return@LaunchedEffect
+        if (!ready) {
+            // 极小窗口无法测出落点时直接交还首页，不能一直盖住操作界面。
+            delay(2_000L)
+            intro.active = false
+            return@LaunchedEffect
+        }
+        // 给首屏焦点、卡片和图片队列一次完整的绘制机会，等待时间不推进星光。
+        if (!intro.playing) {
+            repeat(2) { withFrameNanos { } }
+            intro.playing = true
+        }
         timeline.resume()
-        withFrameNanos { }
         while (!timeline.finished) {
             withFrameNanos { time ->
                 val route = path
                 timeline.frame(time, route)
                 revealMs = timeline.revealMs
-                if (timeline.prepareHome && !intro.prepareHome) intro.prepareHome = true
                 if (timeline.moving && route != null) intro.pose = route.pose(timeline.travel)
             }
         }
@@ -187,7 +218,9 @@ internal fun LaunchArtwork(intro: LaunchIntro, ready: Boolean, modifier: Modifie
         withFrameNanos { }
         intro.active = false
     }
-    Box(modifier.onSizeChanged { viewport = it.toSize() }
+    Box(modifier.onSizeChanged { viewport = it.toSize() }.drawBehind {
+        if (!intro.playing) drawRect(Night)
+    }
         .pointerInput(intro) { detectTapGestures { intro.active = false } }) {
         // At rest the original vector stays sharp, including the hand-off
         // from the moving artwork to the real navigation bar.
@@ -204,16 +237,8 @@ internal fun LaunchArtwork(intro: LaunchIntro, ready: Boolean, modifier: Modifie
                 return@Canvas
             }
             val t = revealMs
-            if (t < 224f) {
-                val disappear = t.part(0f, 224f)
-                // Keep the vector painter's cache size fixed throughout the pulse.
-                val side = 288.dp.toPx()
-                scale(1f - .16f * disappear, center) {
-                    translate(center.x - side / 2f, center.y - side / 2f) {
-                        with(seed) { draw(Size(side, side), alpha = 1f - disappear) }
-                    }
-                }
-            }
+            if (t < 224f) drawLaunchLight(logo, seed, t)
+            if (t < 0f) return@Canvas
             withTransform({
                 translate(center.x, center.y)
                 val factor = launchWidth(size) / 310f
