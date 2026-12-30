@@ -136,6 +136,48 @@ class CollectionInstrumentedTest {
         }
     }
 
+    @Test fun sourceSheetUsesTracksReadFromTheLocalPreview() = runBlocking<Unit> {
+        withSampleDownload(paused = false) { vm, meta, _, scenario ->
+            // 整文件下载没有预存选轨信息，只有静音预览读出了画质和字幕状态。
+            val choice = meta.choice("$base/short.mp4")
+            val expected = "360p · 无可选字幕"
+            assertNull(meta.selectedTracks)
+            scenario.onActivity {
+                vm.select(choice)
+                vm.open(Page.DETAIL)
+            }
+            await("本地预览识别画质") { control("${meta.source} · $expected") != null }
+            scenario.onActivity { assertEquals(MediaInfo(), vm.inspector.known(choice)) }
+            click("换源")
+            await("当前线路显示详情页规格") {
+                control(expected)?.let { it == control("当前线路") } == true
+            }
+            click("当前线路")
+            await("返回详情") { control("换源") != null }
+            scenario.onActivity { vm.select(meta.copy(label = "第02集").choice("$base/short.mp4")) }
+            await("暂停下载的下一集不沿用预览规格") { control(meta.source) != null }
+            click("换源")
+            await("当前集已改变") { control("${meta.title}   /   第02集") != null && control("当前线路") != null }
+            assertNull(control(expected))
+        }
+    }
+
+    @Test fun anotherLinesLocalCopyCannotOverrideTheOnlineStream() = runBlocking<Unit> {
+        withSampleDownload(paused = false) { vm, meta, _, scenario ->
+            val online = meta.copy(line = "在线 720p").choice("$base/probe/master.m3u8")
+            scenario.onActivity {
+                vm.select(online)
+                vm.open(Page.DETAIL)
+            }
+            await("复用同集的其他线路副本") { vm.detailPreview?.shown == true && control("离线播放") != null }
+            await("保留在线线路的标注") { control("${meta.source} · 720p") != null }
+            click("换源")
+            val actual = "1080p · 字幕 中文 · 音轨 英语"
+            await("探测结果优先于在线标注") { control(actual)?.let { it == control("当前线路") } == true }
+            assertNull(control("360p · 无可选字幕"))
+        }
+    }
+
     @Test fun pausedDownloadOpensOnlineDetailsAndReturnsToTheSameFolderAndEpisode() = runBlocking<Unit> {
         withSampleDownload(paused = true) { vm, meta, offline, scenario ->
             val folder = "${meta.title}，下载文件夹"

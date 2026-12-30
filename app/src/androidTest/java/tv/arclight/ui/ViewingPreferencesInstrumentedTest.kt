@@ -296,6 +296,44 @@ class ViewingPreferencesInstrumentedTest {
         }
     }
 
+    @Test fun latePreviewTracksUpdateOnlyTheCurrentRowAndSkipSpecsInItsName() {
+        assumeTrue(runBlocking { app.sources.state.filterNotNull().first().active.isEmpty() })
+        val base = syntheticChoice()
+        val first = base.track.copy(name = "线路甲 1080p")
+        val second = base.track.copy(name = "线路乙")
+        var current by mutableStateOf(base.copy(film = base.film.copy(lines = listOf(first, second))))
+        var reported by mutableStateOf<MediaInfo?>(null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.render { vm ->
+                AlternativesSheet(vm, current, {}, currentInfo = reported) { _, _ -> }
+            }
+            await("换源弹窗") { node("当前线路") != null && node("样片站点  ·  线路乙") != null }
+            val tracks = MediaInfo(setOf(1080), setOf("zh"), setOf("ja"))
+            val extra = "字幕 中文 · 音轨 日语"
+            assertNull(node(extra))
+            scenario.onActivity { reported = tracks }
+            await("只补充线路名缺少的语种") { node(extra)?.let { it == node("当前线路") } == true }
+            // 等一次没有测到轨道的候选探测返回，不能覆盖已有结果或把规格填入另一条线路。
+            SystemClock.sleep(400)
+            assertNotNull(node(extra))
+            assertNull(node(tracks.label))
+            val other = MediaInfo(setOf(720), audio = setOf("en"), noSubtitles = true)
+            scenario.onActivity {
+                current = current.copy(line = 1)
+                reported = other
+            }
+            await("另一条线路显示自己的规格") { node(other.label)?.let { it == node("当前线路") } == true }
+            assertNull(node(extra))
+            scenario.onActivity {
+                current = current.copy(index = current.index + 1)
+                reported = null
+            }
+            await("换集清除上一集的识别结果") {
+                node("海岸信号   /   第6集") != null && node(other.label) == null && node(extra) == null
+            }
+        }
+    }
+
     @Test fun searchShowsSiteNamesAndOnlyProbesTheFocusedResult() = runBlocking<Unit> {
         assumeTrue(InstrumentationRegistry.getArguments().getString("arcFixtures") == "true")
         val original = app.sources.state.filterNotNull().first()

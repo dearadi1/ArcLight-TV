@@ -32,6 +32,18 @@ class LocalPlaybackTest {
         assertNull(local.playbackRank(work, "主线", ""))
     }
 
+    @Test fun onlyTheSameSourceLineAndEpisodeCanDescribeTheSelectedStream() {
+        val choice = Choice(work, 0, 0)
+        assertTrue(local.matchesLine(choice))
+        assertTrue(local.copy(label = "EP2").matchesLine(choice))
+        for (other in listOf(local.copy(line = "备用"), local.copy(site = "two"), local.copy(id = "2"))) {
+            assertNotNull(other.downloadRank(work, "主线", "第02集", completed = true))
+            assertFalse(other.matchesLine(choice))
+        }
+        assertFalse(local.copy(label = "第03集").matchesLine(choice))
+        assertFalse(local.copy(year = "2019").matchesLine(choice))
+    }
+
     @Test fun streamingOnlyUsesTheCurrentSourceAndNeverBeatsAFullCopy() {
         val partial = requireNotNull(local.downloadRank(work, "主线", "EP2", completed = false))
         val complete = requireNotNull(local.copy(site = "backup", id = "2", line = "备用")
