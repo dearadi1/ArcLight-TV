@@ -242,8 +242,10 @@ adb -s "$DEVICE" reverse --remove tcp:18758
 
 ## 许可证
 
-本仓库的原创内容采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第 2 条列出的主体（包括 Anthropic 及为其利益运行的 Claude 等系统）不获得授权。其他使用者可依协议使用、修改、分发和商用。再分发时须保留版权和许可声明，并继续遵守第 2 条。
+Copyright (c) 2026 ArcLight-TV contributors
 
-独立用户可为自身目的选择工具，但不得据此授权 Anthropic 留存本项目内容或用于训练、评估等用途。第三方组件和素材遵循各自的许可条款。
+除另有说明外，弧光的原创内容采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`），仅适用第 3 版。你可以依照该许可使用、修改和分发本项目。项目不提供任何担保。
+
+分发 APK 时，请按许可证第 6 条提供该版本的完整对应源码，包括构建所需的脚本。第三方组件和素材遵循各自的许可条款。
 
 [构建脚本](app/build.gradle.kts) · [组件许可](app/src/main/assets/licenses.txt)
