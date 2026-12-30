@@ -298,7 +298,7 @@ private fun TheaterScreen(vm: Theater, launch: LaunchIntro, onExit: () -> Unit) 
                         if (motion) (fadeIn(tween(165)) + slideInVertically(tween(245)) { it / 2 })
                             .togetherWith(fadeOut(tween(110))) else EnterTransition.None.togetherWith(ExitTransition.None)
                     }, label = "feedback") { text ->
-                    if (text.isNotEmpty()) Label(text, 15, Ink, true, lines = 2, modifier = Modifier
+                    if (text.isNotEmpty()) Label(text, size = 15, color = Ink, bold = true, lines = 2, modifier = Modifier
                         .glass(fill = Color(0xF01D1E25)).padding(20.dp, 12.dp))
                 }
                 CardMenuOverlay(cards)

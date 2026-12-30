@@ -62,7 +62,7 @@ internal fun SearchCharts(
     } else {
         Row(Modifier.fillMaxSize().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             Column(Modifier.width(174.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Label("豆瓣榜单", 20, bold = true, spacing = 1f)
+                Label("豆瓣榜单", size = 20, bold = true, spacing = 1f)
                 available.forEach { row ->
                     key(row.chart) {
                         val chosen = current.chart == row.chart
@@ -71,14 +71,14 @@ internal fun SearchCharts(
                             focusColor = GlassCardFocus, reflective = true, click = { select(row.chart) }) {
                             Row(Modifier.fillMaxSize().padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Label(row.chart.label.removePrefix("豆瓣"), 16, if (chosen) Accent else Ink,
+                                Label(row.chart.label.removePrefix("豆瓣"), size = 16, color = if (chosen) Accent else Ink,
                                     bold = chosen, modifier = Modifier.weight(1f))
                                 if (chosen) Symbol(Mark.CHEVRON, Accent, 18.dp)
                             }
                         }
                     }
                 }
-                Label("可搜索 $siteCount 个片源", 13, Secondary)
+                Label("可搜索 $siteCount 个片源", size = 13, color = Secondary)
             }
             content()
         }
@@ -95,12 +95,12 @@ private fun ChartTicket(rank: Int, entry: Subject, film: Film?, options: (() -> 
         Row(Modifier.fillMaxSize().padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(53.dp).fillMaxHeight().background(
                 Brush.horizontalGradient(listOf(tint.copy(alpha = .17f), Color.Transparent))), Alignment.Center) {
-                Label(rank.toString().padStart(2, '0'), 21, tint, bold = true)
+                Label(rank.toString().padStart(2, '0'), size = 21, color = tint, bold = true)
             }
             Spacer(Modifier.width(1.dp).height(30.dp).background(tint.copy(alpha = .35f)))
-            Label(entry.title, 16, bold = true, lines = 2,
+            Label(entry.title, size = 16, bold = true, lines = 2,
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-            if (entry.score.isNotBlank()) Label(entry.score, 15, Star, bold = true)
+            if (entry.score.isNotBlank()) Label(entry.score, size = 15, color = Star, bold = true)
         }
     }
 }

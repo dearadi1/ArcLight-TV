@@ -176,9 +176,9 @@ internal fun WallpaperSetting(wallpaper: Wallpaper, open: () -> Unit) {
     SettingTile(Modifier, open) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Label("默认背景", 15, Ink, true, modifier = Modifier.weight(1f))
+            Label("默认背景", size = 15, color = Ink, bold = true, modifier = Modifier.weight(1f))
             SceneThumbnail(wallpaper, Modifier.size(52.dp, 29.dp).clip(RoundedCornerShape(5.dp)))
-            Label(if (wallpaper == Wallpaper.DEVICE) "设备图片" else scene.name, 13, Secondary)
+            Label(if (wallpaper == Wallpaper.DEVICE) "设备图片" else scene.name, size = 13, color = Secondary)
             Symbol(Mark.CHEVRON, Ink, 14.dp)
         }
     }
@@ -251,8 +251,8 @@ internal fun WallpaperPicker(
                     .padding(horizontal = Edge, vertical = if (layout.compact) 14.dp else 30.dp)) {
                     val caption = if (preview.file.isEmpty()) scenes.getValue(preview.theme).name
                         else "自选背景 ${photos.size - photos.indexOf(preview.file)}"
-                    if (!layout.short) Label("默认背景", 15, Secondary, true)
-                    Label(caption, if (layout.short) 23 else 34, bold = true)
+                    if (!layout.short) Label("默认背景", size = 15, color = Secondary, bold = true)
+                    Label(caption, size = if (layout.short) 23 else 34, bold = true)
                     for (group in scenes.entries.chunked(if (stacked) 3 else 6)) {
                         Spacer(Modifier.height(spacing))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
@@ -271,7 +271,7 @@ internal fun WallpaperPicker(
                         Spacer(Modifier.height(spacing))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Label(if (managing) "选择要删除的背景" else "我的背景  ·  ${photos.size}",
-                                15, Ink, true, modifier = Modifier.weight(1f))
+                                size = 15, color = Ink, bold = true, modifier = Modifier.weight(1f))
                             Action(if (managing) "完成" else "管理图片", small = true, chosen = managing,
                                 modifier = Modifier.focusRequester(manager).focusProperties { down = lastPhoto }) {
                                 managing = !managing

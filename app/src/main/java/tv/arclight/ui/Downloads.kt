@@ -91,23 +91,23 @@ fun Downloads(vm: Theater, items: List<SavedItem>) {
                     val free by vm.offline.free.collectAsStateWithLifecycle()
                     if (items.isEmpty()) "" else "已用 ${bytes(used)}  /  可用 ${bytes(free)}"
                 } else "已下载 ${rows.count { it.completed }}/${rows.size}  ·  ${bytes(rows.sumOf { it.bytes })}"
-                if (label.isNotBlank()) Label(label, if (stacked) 13 else 14, Secondary,
+                if (label.isNotBlank()) Label(label, size = if (stacked) 13 else 14, color = Secondary,
                     modifier = if (stacked) Modifier.weight(1f) else Modifier)
                 if (showActions && selected != null) FolderActions(vm, selected, rows, control, header, toggle)
                 if (vm.queueText.isNotBlank()) {
-                    Action(vm.queueText + "  ·  停止", Mark.CLOSE, control, small = true, iconOnly = stacked) { vm.cancelQueue() }
+                    Action(vm.queueText + "  ·  停止", mark = Mark.CLOSE, modifier = control, small = true, iconOnly = stacked) { vm.cancelQueue() }
                 }
             }
             Row(Modifier.fillMaxWidth().height(43.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (stacked) 8.dp else 13.dp)) {
                 if (selected == null) {
-                    Label("离线下载", 25, bold = true, modifier = Modifier.weight(1f))
+                    Label("离线下载", size = 25, bold = true, modifier = Modifier.weight(1f))
                 } else {
                     IconAction("返回下载", Mark.BACK, control.focusRequester(header), small = true) { vm.leaveFolder() }
                     val film = rows.first().meta.film()
                     HighlightFilm(film, selected = true)
                     if (!stacked) OriginalPoster(film.poster, Modifier.size(29.dp, 41.dp).clip(RoundedCornerShape(4.dp)))
-                    Label(selected.title, if (stacked) 19 else 23, bold = true, modifier = Modifier.weight(1f))
+                    Label(selected.title, size = if (stacked) 19 else 23, bold = true, modifier = Modifier.weight(1f))
                 }
                 if (!stacked) summary()
                 IconAction("下载设置", Mark.ADJUST, control.focusAt(header, selected == null), small = true) {
@@ -133,20 +133,21 @@ fun Downloads(vm: Theater, items: List<SavedItem>) {
     if (adjusting) Sheet("下载设置", { adjusting = false }, 515.dp) {
         val current = rememberInitialFocus()
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Label("同时下载", 16, Secondary, true)
+            Label("同时下载", size = 16, color = Secondary, bold = true)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 episodeOptions.forEach { value ->
-                    Action("$value 集", if (value == episodes && !layout.narrow) Mark.CHECK else null,
-                        Modifier.weight(1f).focusAt(current, value == episodes), chosen = value == episodes, keepLabel = true) {
+                    Action("$value 集", mark = if (value == episodes && !layout.narrow) Mark.CHECK else null,
+                        modifier = Modifier.weight(1f).focusAt(current, value == episodes), chosen = value == episodes,
+                        keepLabel = true) {
                         vm.downloadEpisodes(value)
                     }
                 }
             }
-            Label("单集线程数", 16, Secondary, true)
+            Label("单集线程数", size = 16, color = Secondary, bold = true)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 threadOptions.forEach { value ->
-                    Action(value.toString(), if (value == count && !layout.narrow) Mark.CHECK else null,
-                        Modifier.weight(1f), chosen = value == count, keepLabel = true) {
+                    Action(value.toString(), mark = if (value == count && !layout.narrow) Mark.CHECK else null,
+                        modifier = Modifier.weight(1f), chosen = value == count, keepLabel = true) {
                         vm.downloadThreads(value)
                     }
                 }
@@ -202,12 +203,12 @@ private fun FolderActions(
     var deleting by remember { mutableStateOf<List<SavedItem>?>(null) }
     val pausing = rows.any { it.canPause }
     if (pausing || rows.any { it.canResume }) {
-        Action(if (pausing) "全部暂停" else "全部继续", if (pausing) Mark.PAUSE else Mark.PLAY,
-            modifier.focusRequester(toggle), small = true) {
+        Action(if (pausing) "全部暂停" else "全部继续", mark = if (pausing) Mark.PAUSE else Mark.PLAY,
+            modifier = modifier.focusRequester(toggle), small = true) {
             if (pausing) vm.offline.pauseFolder(rows) else vm.restoreFolder(rows)
         }
     }
-    Action("删除文件夹", Mark.TRASH, modifier, small = true, caution = true) {
+    Action("删除文件夹", mark = Mark.TRASH, modifier = modifier, small = true, caution = true) {
         deleting = rows
     }
     deleting?.let { snapshot ->
@@ -273,23 +274,23 @@ private fun EpisodeList(
                 .focusGroup().glass(17.dp).padding(horizontal = 13.dp, vertical = 13.dp)
             val description: @Composable (Modifier) -> Unit = { placement ->
                 Column(placement, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Label(item.meta.label, 17, bold = true)
+                    Label(item.meta.label, size = 17, bold = true)
                     val specs = remember(item.meta) { item.meta.selectedTracks?.lineLabel(item.meta.line) }
                     val detail = listOfNotNull(item.meta.source, item.meta.line, bytes(item.bytes), specs)
                         .filter(String::isNotBlank).distinct().joinToString("  ·  ")
-                    Label(detail, 13, Secondary, lines = 2)
+                    Label(detail, size = 13, color = Secondary, lines = 2)
                     if (!item.completed && !item.damaged && item.percent >= 0f) {
                         Progress(item.percent / 100f, Modifier.height(3.dp), Accent)
                     }
                 }
             }
             val status: @Composable RowScope.() -> Unit = {
-                if (item.speed > 0) Label("${bytes(item.speed)}/s", if (stacked) 12 else 14, Accent, true)
-                Label(item.status, 14, when {
+                if (item.speed > 0) Label("${bytes(item.speed)}/s", size = if (stacked) 12 else 14, color = Accent, bold = true)
+                Label(item.status, size = 14, color = when {
                     item.completed -> Accent
                     item.damaged || item.state == Download.STATE_FAILED -> Warn
                     else -> Secondary
-                }, true, modifier = if (stacked) Modifier.weight(1f) else Modifier)
+                }, bold = true, modifier = if (stacked) Modifier.weight(1f) else Modifier)
             }
             val actions: @Composable RowScope.() -> Unit = {
                 if (!separateStatus) status()
@@ -302,7 +303,7 @@ private fun EpisodeList(
                         item.state == Download.STATE_FAILED -> "重试" to Mark.REFRESH
                         else -> "暂停" to Mark.PAUSE
                     }
-                    Action(text, icon, if (i == 0) main.upToTabs() else main, small = true,
+                    Action(text, mark = icon, modifier = if (i == 0) main.upToTabs() else main, small = true,
                         options = if (vm.app.online) ({ listOf(vm.onlineOption(item.meta.film())) }) else null,
                         iconOnly = stacked || icon == Mark.PAUSE || (icon == Mark.PLAY && !item.streaming)) {
                         when {
@@ -326,9 +327,9 @@ private fun EpisodeList(
                         IconAction("暂停下载", Mark.PAUSE, small = true) { vm.offline.pause(item) }
                     }
                     if (item.completed || item.canResume) {
-                        Action(if (item.completed) "修复" else "刷新地址", Mark.REFRESH, small = true, iconOnly = stacked) { confirm = item to true }
+                        Action(if (item.completed) "修复" else "刷新地址", mark = Mark.REFRESH, small = true, iconOnly = stacked) { confirm = item to true }
                     }
-                    Action("删除", Mark.TRASH, small = true, caution = true, iconOnly = stacked) { confirm = item to false }
+                    Action("删除", mark = Mark.TRASH, small = true, caution = true, iconOnly = stacked) { confirm = item to false }
                 }
             }
             if (stacked) {

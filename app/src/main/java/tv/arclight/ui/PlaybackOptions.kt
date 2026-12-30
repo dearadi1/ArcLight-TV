@@ -178,8 +178,8 @@ internal fun PlaybackOptions(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val anchor = options.isEmpty() && !isEpisodes
                 IconAction("返回", Mark.BACK, Modifier.focusAt(first, anchor), small = true, onClick = back)
-                Label(pane.title, 21, Ink, true, modifier = Modifier.weight(1f))
-                if (isEpisodes) Label("共 ${c.choice.track.episodes.size} 集", 13, Secondary)
+                Label(pane.title, size = 21, color = Ink, bold = true, modifier = Modifier.weight(1f))
+                if (isEpisodes) Label("共 ${c.choice.track.episodes.size} 集", size = 13, color = Secondary)
                 if (pane == PlayerPane.TIMER) {
                     val plan = c.plan
                     val remaining by produceState(plan.remaining, plan.deadline) {
@@ -192,12 +192,12 @@ internal fun PlaybackOptions(
                         plan.atEnd -> "本集结束"
                         remaining > 0 -> "剩余 ${duration(remaining + 999)}"
                         else -> "未开启"
-                    }, 13, Accent)
+                    }, size = 13, color = Accent)
                 }
             }
             when {
                 isEpisodes -> {
-                    Label(c.choice.film.title, 15, Secondary)
+                    Label(c.choice.film.title, size = 15, color = Secondary)
                     EpisodeGrid(c.choice, Modifier.weight(1f, false), columns = 3, initialFocus = true) {
                         close()
                         if (it != c.choice.index) c.choose(c.choice.copy(index = it), false)
@@ -217,11 +217,11 @@ internal fun PlaybackOptions(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                     val tint = if (focused) OnLight else Ink
-                                    Label(option.name, 15, tint, true,
+                                    Label(option.name, size = 15, color = tint, bold = true,
                                         modifier = if (option.note.isEmpty()) Modifier.weight(1f) else Modifier.widthIn(max = 128.dp))
                                     if (option.note.isNotBlank()) {
                                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                                            Label(option.note, 13, if (focused) OnLight else Secondary)
+                                            Label(option.note, size = 13, color = if (focused) OnLight else Secondary)
                                         }
                                     }
                                     if (option.chosen) Symbol(Mark.CHECK, tint, 17.dp)
@@ -258,8 +258,8 @@ private fun PlaybackStats(c: Playback) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         details.forEach { (name, value) ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label(name, 14, Secondary, modifier = Modifier.weight(1f))
-                Label(value, 15, Ink, true, modifier = Modifier.widthIn(max = 198.dp))
+                Label(name, size = 14, color = Secondary, modifier = Modifier.weight(1f))
+                Label(value, size = 15, color = Ink, bold = true, modifier = Modifier.widthIn(max = 198.dp))
             }
         }
     }

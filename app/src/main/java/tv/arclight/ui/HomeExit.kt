@@ -133,7 +133,7 @@ internal fun HomeExitDialog(
                     ExitMark()
                     Spacer(Modifier.height(9.dp))
                 }
-                Label("确定退出弧光？", 25, bold = true, modifier = Modifier.padding(start = 8.dp))
+                Label("确定退出弧光？", size = 25, bold = true, modifier = Modifier.padding(start = 8.dp))
                 if (cleanup != null || status != null) {
                     Spacer(Modifier.height(9.dp))
                     Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
@@ -187,7 +187,7 @@ private fun ExitButton(
         Row(Modifier.align(Alignment.Center).clearAndSetSemantics { },
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Symbol(mark, color, 19.dp)
-            Label(label, 17, color, true)
+            Label(label, size = 17, color = color, bold = true)
         }
     }
 }

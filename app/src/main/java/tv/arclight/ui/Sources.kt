@@ -156,7 +156,7 @@ fun EntryField(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Symbol(if (link) Mark.SITES else Mark.SEARCH, if (focused) field else Secondary, 19.dp)
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Label(hint, 16, if (link && focused) Color(0xFF5F6065) else Secondary)
+                    if (value.isEmpty()) Label(hint, size = 16, color = if (link && focused) Color(0xFF5F6065) else Secondary)
                     input()
                 }
             }
@@ -210,7 +210,7 @@ fun Sources(vm: Theater, settings: Settings) {
     val controls: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("片源与设置", 25, bold = true, modifier = Modifier.weight(1f))
+                Label("片源与设置", size = 25, bold = true, modifier = Modifier.weight(1f))
                 if (!layout.headerQr) {
                     if (vm.app.online) {
                         RemoteQrAction(vm.remote)
@@ -220,20 +220,22 @@ fun Sources(vm: Theater, settings: Settings) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Action("从文件导入", Mark.FOLDER, Modifier.weight(1f).upToTabs().focusAt(first, !staged),
+                Action("从文件导入", mark = Mark.FOLDER, modifier = Modifier.weight(1f).upToTabs().focusAt(first, !staged),
                     primary = true, small = true, keepLabel = true, onClick = ::chooseFile)
-                Action("从地址导入", Mark.LINK, Modifier.weight(1f).upToTabs(), small = true, keepLabel = true) { mode = "link" }
+                Action("从地址导入", mark = Mark.LINK, modifier = Modifier.weight(1f).upToTabs(), small = true, keepLabel = true) { mode = "link" }
             }
             if (staged) {
-                Action("预览本机传入的文件", Mark.FOLDER, Modifier.fillMaxWidth().focusRequester(first), small = true, keepLabel = layout.compact) {
+                Action("预览本机传入的文件", mark = Mark.FOLDER, modifier = Modifier.fillMaxWidth().focusRequester(first), small = true,
+                    keepLabel = layout.compact) {
                     vm.previewFile()
                     staged = false
                 }
             }
             if (settings.sites.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Action("导出片源", Mark.EXPORT, Modifier.weight(1f), small = true, keepLabel = true, onClick = vm::prepareSiteExport)
-                    Action("清除片源", Mark.TRASH, Modifier.weight(1f), small = true, caution = true, keepLabel = true) { mode = "clear" }
+                    Action("导出片源", mark = Mark.EXPORT, modifier = Modifier.weight(1f), small = true, keepLabel = true,
+                        onClick = vm::prepareSiteExport)
+                    Action("清除片源", mark = Mark.TRASH, modifier = Modifier.weight(1f), small = true, caution = true, keepLabel = true) { mode = "clear" }
                 }
             }
             Spacer(Modifier.height(1.dp))
@@ -243,33 +245,26 @@ fun Sources(vm: Theater, settings: Settings) {
                 if (settings.allowHttp) vm.allowPlain(false) else mode = "plain"
             }
             SettingRow("减少动态效果", settings.reducedMotion) { vm.reduceMotion(!settings.reducedMotion) }
-            if (vm.app.online) {
-                val hint = when {
-                    !settings.phoneRemote -> "仅在可信局域网开启，连接未加密"
-                    vm.remote.error.isNotEmpty() -> vm.remote.error + "，点右上角重试"
-                    vm.remote.address.isBlank() -> "正在连接局域网…"
-                    else -> "点右上角二维码，连接或管理手机"
-                }
-                SettingRow("手机遥控", settings.phoneRemote, hint) { vm.remote.setServiceEnabled(!settings.phoneRemote) }
-            }
+            if (vm.app.online) LocalNetworkSettings(vm, settings.phoneRemote)
             WallpaperSetting(settings.wallpaper) { mode = "wallpaper" }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Action("声画测试", Mark.SCREEN, small = true, keepLabel = layout.compact) { vm.sample() }
-                Action("关于弧光", Mark.INFO, small = true, keepLabel = true) { mode = "about" }
+                Action("声画测试", mark = Mark.SCREEN, small = true, keepLabel = layout.compact) { vm.sample() }
+                Action("关于弧光", mark = Mark.INFO, small = true, keepLabel = true) { mode = "about" }
             }
         }
     }
     val heading: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label("我的片源", 20, bold = true, modifier = Modifier.weight(1f))
-            if (settings.active.size < settings.sites.size) Label("启用 ${settings.active.size} / ${settings.sites.size}", 14, Secondary)
+            Label("我的片源", size = 20, bold = true, modifier = Modifier.weight(1f))
+            if (settings.active.size < settings.sites.size) Label("启用 ${settings.active.size} / ${settings.sites.size}", size = 14,
+                color = Secondary)
         }
     }
     val empty: @Composable () -> Unit = {
         Box(if (layout.narrow) Modifier.fillMaxWidth().height(135.dp) else Modifier.fillMaxSize(), Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Symbol(Mark.FOLDER, Muted, 42.dp)
-                Label("还没有导入片源", 18, bold = true)
+                Label("还没有导入片源", size = 18, bold = true)
             }
         }
     }
@@ -324,16 +319,18 @@ fun Sources(vm: Theater, settings: Settings) {
         "about" -> Sheet("弧光  ·  ${BuildConfig.VERSION_NAME}", close) {
             Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Label("电视、投影、平板与手机点播播放器", 16, Accent, lines = 2)
+                Label("电视、投影、平板与手机点播播放器", size = 16, color = Accent, lines = 2)
                 if (vm.app.online) AboutUpdates(vm.releases) { mode = "update" }
                 Column(Modifier.fillMaxWidth().glass(12.dp, GlassCardFill).padding(horizontal = 14.dp, vertical = 9.dp)) {
-                    Label("联系作者", 13, Secondary)
-                    Label("dearadi134679@gmail.com", 16, bold = true, lines = 2)
+                    Label("联系作者", size = 13, color = Secondary)
+                    Label("dearadi134679@gmail.com", size = 16, bold = true, lines = 2)
                 }
-                Label("榜单和评分来自豆瓣电影。弧光会用选中的片名向猫眼查找高清图片。播放地址和进度不会随查图请求发送。", 15, Secondary, lines = 6)
-                Label("使用 AndroidX Media3、Compose for TV、Room、DataStore、OkHttp 和 Coil。仅播放或保存你有权使用的内容。配置、收藏和下载保存在这台设备。", 15, Secondary, lines = 8)
+                Label("榜单和评分来自豆瓣电影。弧光会用选中的片名向猫眼查找高清图片。播放地址和进度不会随查图请求发送。", size = 15, color = Secondary, lines = 6)
+                Label("使用 AndroidX Media3、Compose for TV、Room、DataStore、OkHttp 和 Coil。仅播放或保存你有权使用的内容。配置、收藏和下载保存在这台设备。", size = 15,
+                    color = Secondary, lines = 8)
             }
-            Action("开源许可", Mark.LIST, modifier = if (!vm.app.online) Modifier.focusRequester(rememberInitialFocus()) else Modifier, keepLabel = true) { mode = "license" }
+            Action("开源许可", mark = Mark.LIST, modifier = if (!vm.app.online) Modifier.focusRequester(rememberInitialFocus()) else Modifier,
+                keepLabel = true) { mode = "license" }
         }
         "license" -> LicenseSheet(close)
     }
@@ -376,12 +373,12 @@ internal fun SettingRow(label: String, on: Boolean, description: String = "", to
     }, click = toggle) {
         Column(Modifier.fillMaxWidth().padding(15.dp, 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label(label, 15, Ink, true, lines = 2, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                Label(label, size = 15, color = Ink, bold = true, lines = 2, modifier = Modifier.weight(1f).padding(end = 6.dp))
                 SwitchThumb(on)
             }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(5.dp))
-                Label(description, 12, Secondary, lines = 2)
+                Label(description, size = 12, color = Secondary, lines = 2)
             }
         }
     }
@@ -405,11 +402,11 @@ private fun SourceSwitch(site: Site, blocked: Boolean, toggle: () -> Unit) {
         .padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            Label(site.name, 15, bold = true)
-            Label(site.api.host, 12, Secondary)
+            Label(site.name, size = 15, bold = true)
+            Label(site.api.host, size = 12, color = Secondary)
         }
         if (!site.api.isHttps) Chip("HTTP", Warn)
-        Label(status, 13, if (blocked) Warn else if (on) Accent else Secondary)
+        Label(status, size = 13, color = if (blocked) Warn else if (on) Accent else Secondary)
         // One focus target for a remote. On touch screens, scrolling or tapping the name is harmless.
         Box(Modifier.size(62.dp, 58.dp).onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = site.name; stateDescription = status }
@@ -425,19 +422,25 @@ private fun ImportLink(vm: Theater, close: () -> Unit) {
     var link by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var plain by remember { mutableStateOf(false) }
+    val preview = {
+        close()
+        vm.previewLink(link.trim(), plain)
+    }
+    val previewLocal = rememberLocalNetworkAction(preview)
     val fetch = {
         val url = webUrl(link)
         when {
             url == null -> error = "请输入完整的 http 或 https 地址"
             !url.isHttps && !plain -> error = "明文地址需要先允许本次 HTTP 请求"
-            else -> { close(); vm.previewLink(link.trim(), plain) }
+            vm.app.online && isLocalNetworkHost(url.host) -> previewLocal()
+            else -> preview()
         }
     }
     Sheet("从地址导入", close, 610.dp) {
         EntryField(link, "https://", { link = it; error = "" }, Modifier.fillMaxWidth().focusRequester(rememberInitialFocus()), true, fetch)
-        Label(error.ifBlank { "仅从可信地址读取 JSON。明文传输可能泄露配置。" }, 14, if (error.isBlank()) Secondary else Warn, lines = 2)
+        Label(error.ifBlank { "仅从可信地址读取 JSON。明文传输可能泄露配置。" }, size = 14, color = if (error.isBlank()) Secondary else Warn, lines = 2)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("读取并预览", Mark.ARROW, primary = true, keepLabel = LocalLayout.current.compact, onClick = fetch)
+            Action("读取并预览", mark = Mark.ARROW, primary = true, keepLabel = LocalLayout.current.compact, onClick = fetch)
             Action(if (plain) "已允许本次 HTTP" else "允许本次 HTTP", chosen = plain) { plain = !plain }
         }
     }
@@ -448,8 +451,8 @@ private fun SourceInfo(site: Site) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Label(site.name, 15, bold = true)
-            Label(site.api.host, 12, Muted)
+            Label(site.name, size = 15, bold = true)
+            Label(site.api.host, size = 12, color = Muted)
         }
         if (!site.enabled) Chip("已停用", Secondary)
         if (!site.api.isHttps) Chip("HTTP", Warn)
@@ -460,9 +463,9 @@ private fun SourceInfo(site: Site) {
 private fun PreviewSheet(vm: Theater, preview: Preview) {
     Sheet("导入预览", { vm.back() }, 630.dp) {
         Label(listOfNotNull("导入将替换当前片源", if (preview.duplicate > 0) "去重 ${preview.duplicate} 项" else null,
-            if (preview.ignored > 0) "忽略 ${preview.ignored} 项" else null).joinToString("  ·  "), 14, Secondary)
+            if (preview.ignored > 0) "忽略 ${preview.ignored} 项" else null).joinToString("  ·  "), size = 14, color = Secondary)
         if (preview.plainCount > 0) {
-            Label("含 ${preview.plainCount} 个 HTTP 接口。导入全部会允许明文访问，请求和内容可能被查看或修改。", 14, Warn, lines = 2)
+            Label("含 ${preview.plainCount} 个 HTTP 接口。导入全部会允许明文访问，请求和内容可能被查看或修改。", size = 14, color = Warn, lines = 2)
         }
         LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(4.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)) {

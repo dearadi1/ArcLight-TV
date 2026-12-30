@@ -240,7 +240,8 @@ fun Home(vm: Theater, settings: Settings, library: List<Bookmark>, downloads: Li
             CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalSpec) {
                 Column(Modifier.fillMaxWidth().height(layout.shelfHeight)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = Edge), verticalAlignment = Alignment.CenterVertically) {
-                        Label(row.name, if (layout.smallCards) 16 else 20, if (layout.portrait || activeRow == rowIndex) Ink else Secondary, true)
+                        Label(row.name, size = if (layout.smallCards) 16 else 20,
+                            color = if (layout.portrait || activeRow == rowIndex) Ink else Secondary, bold = true)
                         if (!layout.portrait && rowIndex < shelves.lastIndex && activeRow == rowIndex) {
                             Box(Modifier.padding(start = 7.dp).graphicsLayer { rotationZ = 90f }) {
                                 Symbol(Mark.CHEVRON, Secondary, 14.dp)
@@ -395,14 +396,14 @@ private fun PortraitFeature(
                     Row(Modifier.padding(horizontal = 18.dp).fillMaxHeight().clearAndSetSemantics { },
                         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Symbol(if (button == "导入片源") Mark.PLUS else Mark.PLAY, OnLight, 19.dp)
-                        Label(button, 15, OnLight, true)
+                        Label(button, size = 15, color = OnLight, bold = true)
                     }
                 }
                 IconAction(if (favorite != null) "取消收藏" else "收藏", if (favorite != null) Mark.CHECK else Mark.HEART) {
                     vm.favorite(favorite?.film() ?: target, favorite == null)
                 }
                 Spacer(Modifier.weight(1f))
-                if (shelf.picks.size > 1) Label("${i + 1}  /  ${shelf.picks.size}", 13, Secondary, true)
+                if (shelf.picks.size > 1) Label("${i + 1}  /  ${shelf.picks.size}", size = 13, color = Secondary, bold = true)
             }
         }
     }
@@ -415,11 +416,11 @@ private fun Featured(pick: Pick, film: Film?) {
     Column(Modifier.fillMaxWidth().height(layout.featureHeight), verticalArrangement = Arrangement.Bottom) {
         if (subject != null && layout.featureHeight >= 72.dp) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (subject.score.isNotEmpty()) Label("豆瓣 ${subject.score}", 16, Star, true)
+                if (subject.score.isNotEmpty()) Label("豆瓣 ${subject.score}", size = 16, color = Star, bold = true)
                 val type = film?.category.orEmpty().ifBlank { if (subject.series) "剧集" else "电影" }
                 val year = film?.year.orEmpty().ifBlank { subject.year }
                 Label(listOf(year, film?.area.orEmpty(), type).filter { it.isNotBlank() }.joinToString("  ·  "),
-                    14, Ink.copy(.9f), true)
+                    size = 14, color = Ink.copy(.9f), bold = true)
             }
             Spacer(Modifier.height(3.dp))
         }
@@ -438,7 +439,7 @@ private fun Featured(pick: Pick, film: Film?) {
         val copy = if (subject != null) actors else pick.description
         if (copy.isNotBlank() && layout.featureHeight >= 100.dp) {
             Spacer(Modifier.height(6.dp))
-            Label(copy, 15, Ink.copy(.91f))
+            Label(copy, size = 15, color = Ink.copy(.91f))
         }
     }
 }
@@ -465,7 +466,7 @@ private fun HeroCard(
             OriginalPoster(film?.poster.orEmpty(), picture, alignment = BiasAlignment(0f, -.1f))
         }
         if (!subject?.score.isNullOrBlank()) {
-            Label(subject.score, 13, Star, true, modifier = Modifier.align(Alignment.TopEnd)
+            Label(subject.score, size = 13, color = Star, bold = true, modifier = Modifier.align(Alignment.TopEnd)
                 .padding(8.dp).clip(Pill).background(Color(0xBF0B0B10)).padding(horizontal = 7.dp, vertical = 2.dp))
         }
     }
@@ -476,11 +477,11 @@ private fun HomeWaiting(vm: Theater, empty: Boolean) {
     val loading = vm.chartLoading
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.align(Alignment.CenterStart).safeDrawingPadding().padding(horizontal = Edge), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Label(if (loading) "豆瓣电影" else "暂时无法获取榜单", 32, Ink, true)
+            Label(if (loading) "豆瓣电影" else "暂时无法获取榜单", size = 32, color = Ink, bold = true)
             if (!loading) {
                 val action = Modifier.focusRequester(LocalTabs.current.homeCard).focusRequester(rememberInitialFocus()).upToTabs()
-                if (empty) Action("导入片源", Mark.PLUS, action, keepLabel = LocalLayout.current.compact) { vm.open(Page.SITES) }
-                else Action("重试", Mark.REFRESH, action, keepLabel = LocalLayout.current.compact) { vm.refreshCharts() }
+                if (empty) Action("导入片源", mark = Mark.PLUS, modifier = action, keepLabel = LocalLayout.current.compact) { vm.open(Page.SITES) }
+                else Action("重试", mark = Mark.REFRESH, modifier = action, keepLabel = LocalLayout.current.compact) { vm.refreshCharts() }
             }
         }
     }

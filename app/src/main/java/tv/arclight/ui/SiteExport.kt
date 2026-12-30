@@ -69,19 +69,19 @@ internal fun SiteExportSheet(vm: Theater, file: SiteFile) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Symbol(Mark.EXPORT, Accent, 26.dp)
                 Column(Modifier.weight(1f)) {
-                    Label(file.name, 15, bold = true, lines = 2)
+                    Label(file.name, size = 15, bold = true, lines = 2)
                     val disabled = if (file.disabled > 0) "，含 ${file.disabled} 个已停用" else ""
-                    Label("共 ${file.count} 个片源$disabled", 14, Secondary, lines = 2)
+                    Label("共 ${file.count} 个片源$disabled", size = 14, color = Secondary, lines = 2)
                 }
             }
-            Label("对方用弧光打开文件，确认即可导入。保留片源顺序和开关状态，不含收藏、观看记录和下载。", 15, Secondary, lines = 4)
-            Label("文件中的片源地址和请求头可能含登录凭证，请只发给可信的人。", 14, Warn, lines = 4)
-            if (error.isNotEmpty()) Label(error, 14, Warn, lines = 2)
+            Label("对方用弧光打开文件，确认即可导入。保留片源顺序和开关状态，不含收藏、观看记录和下载。", size = 15, color = Secondary, lines = 4)
+            Label("文件中的片源地址和请求头可能含登录凭证，请只发给可信的人。", size = 14, color = Warn, lines = 4)
+            if (error.isNotEmpty()) Label(error, size = 14, color = Warn, lines = 2)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action(if (downloads) "保存到下载" else "保存文件", Mark.SAVE, Modifier.focusRequester(rememberInitialFocus()),
+            Action(if (downloads) "保存到下载" else "保存文件", mark = Mark.SAVE, modifier = Modifier.focusRequester(rememberInitialFocus()),
                 primary = true, keepLabel = true, onClick = ::save)
-            Action(if (sharing) "正在准备" else "分享文件", Mark.SHARE, keepLabel = true, onClick = ::share)
+            Action(if (sharing) "正在准备" else "分享文件", mark = Mark.SHARE, keepLabel = true, onClick = ::share)
             Action("取消", onClick = vm::back)
         }
     }

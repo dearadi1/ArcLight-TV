@@ -135,8 +135,8 @@ fun Modifier.trackTravel(input: Travel) = onPreviewKeyEvent { event ->
 
 @Composable
 fun Label(
-    value: String, size: Int = 15, color: Color = Ink, bold: Boolean = false, lines: Int = 1,
-    modifier: Modifier = Modifier, spacing: Float = 0f,
+    value: String, modifier: Modifier = Modifier, size: Int = 15, color: Color = Ink,
+    bold: Boolean = false, lines: Int = 1, spacing: Float = 0f,
 ) {
     Text(value, modifier, color, fontSize = size.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
         maxLines = lines, overflow = TextOverflow.Ellipsis, letterSpacing = spacing.sp, lineHeight = (size * 1.36f).sp)
@@ -406,7 +406,7 @@ fun Symbol(kind: Mark, color: Color, size: Dp = 20.dp) {
 /** Commands collapse to a symbol. Values (episodes, tracks, safety decisions) stay readable. */
 @Composable
 internal fun Action(
-    title: String, mark: Mark? = null, modifier: Modifier = Modifier, primary: Boolean = false,
+    title: String, modifier: Modifier = Modifier, mark: Mark? = null, primary: Boolean = false,
     chosen: Boolean = false, small: Boolean = false, caution: Boolean = false, keepLabel: Boolean = false,
     iconOnly: Boolean = false, options: (() -> List<CardOption>)? = null,
     onClick: () -> Unit,
@@ -443,7 +443,8 @@ internal fun Action(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (mark != null) Symbol(mark, tint, if (small) 17.dp else 21.dp)
             val label: @Composable () -> Unit = {
-                Label(title, if (small) 14 else 16, tint, true, modifier = Modifier.padding(start = if (mark == null) 0.dp else 7.dp)
+                Label(title, size = if (small) 14 else 16, color = tint, bold = true,
+                    modifier = Modifier.padding(start = if (mark == null) 0.dp else 7.dp)
                     .clearAndSetSemantics { })
             }
             if (expandOnFocus) AnimatedVisibility(visible = expanded,
@@ -458,11 +459,11 @@ internal fun Action(
 @Composable
 fun IconAction(title: String, mark: Mark, modifier: Modifier = Modifier, primary: Boolean = false,
                small: Boolean = false, onClick: () -> Unit) =
-    Action(title, mark, modifier, primary, small = small, iconOnly = true, onClick = onClick)
+    Action(title, mark = mark, modifier = modifier, primary = primary, small = small, iconOnly = true, onClick = onClick)
 
 @Composable
 fun Chip(text: String, color: Color = Secondary, bg: Color = Raised) {
-    Label(text, 12, color, true, modifier = Modifier.background(bg, RoundedCornerShape(6.dp))
+    Label(text, size = 12, color = color, bold = true, modifier = Modifier.background(bg, RoundedCornerShape(6.dp))
         .padding(horizontal = 8.dp, vertical = 3.dp))
 }
 
@@ -509,7 +510,7 @@ fun Sheet(title: String, close: () -> Unit, width: Dp = 540.dp,
         }.glass(25.dp, GlassSheetFill).padding(if (layout.compact) 14.dp else 26.dp),
             verticalArrangement = Arrangement.spacedBy(if (layout.short) 8.dp else 15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Label(title, 23, bold = true, modifier = Modifier.weight(1f))
+                Label(title, size = 23, bold = true, modifier = Modifier.weight(1f))
                 header?.invoke(this)
             }
             CompositionLocalProvider(LocalAutoFocus provides true) { content() }
@@ -520,7 +521,7 @@ fun Sheet(title: String, close: () -> Unit, width: Dp = 540.dp,
 @Composable
 fun Confirm(title: String, details: String, confirm: String, close: () -> Unit, action: () -> Unit) {
     Sheet(title, close) {
-        if (details.isNotBlank()) Label(details, 15, Secondary, lines = 5)
+        if (details.isNotBlank()) Label(details, size = 15, color = Secondary, lines = 5)
         val first = rememberInitialFocus()
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Action("取消", modifier = Modifier.focusRequester(first), onClick = close)

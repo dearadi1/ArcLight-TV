@@ -13,6 +13,7 @@ import org.json.JSONObject
 import tv.arclight.Page
 import tv.arclight.R
 import tv.arclight.Theater
+import tv.arclight.canAccessLocalNetwork
 import tv.arclight.data.*
 import tv.arclight.playback.Playback
 import java.io.InputStream
@@ -174,6 +175,11 @@ internal class RemoteHub(private val vm: Theater, private val scope: CoroutineSc
     }
 
     private fun start() {
+        // 升级后可能保留了旧版的开启状态，未授权时不能展示手机无法连接的二维码。
+        if (!app.canAccessLocalNetwork()) {
+            error = "手机遥控需要局域网访问权限"
+            return
+        }
         error = ""
         run = scope.launch(start = CoroutineStart.LAZY) {
             var server: RemoteWire? = null

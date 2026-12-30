@@ -35,11 +35,11 @@ fun EmptyPage(
             Box(Modifier.size(if (short) 42.dp else 72.dp).glass(36.dp), Alignment.Center) {
                 Symbol(mark, Ink, if (short) 22.dp else 32.dp)
             }
-            Label(title, 21, bold = true)
-            if (explanation.isNotBlank()) Label(explanation, 15, Secondary, lines = 2)
+            Label(title, size = 21, bold = true)
+            if (explanation.isNotBlank()) Label(explanation, size = 15, color = Secondary, lines = 2)
             if (action.isNotBlank()) {
                 if (!short) Spacer(Modifier.height(5.dp))
-                Action(action, if (mark == Mark.SEARCH && action == "管理片源") Mark.SITES else Mark.SEARCH,
+                Action(action, mark = if (mark == Mark.SEARCH && action == "管理片源") Mark.SITES else Mark.SEARCH,
                     modifier = Modifier.focusAt(focus).upToTabs(), keepLabel = LocalLayout.current.compact, onClick = onClick)
             }
         }
@@ -76,7 +76,7 @@ fun Search(vm: Theater, settings: Settings) {
                 vm.resetSearch()
                 box.requestFocus()
             }
-            if (sources.isNotEmpty()) Action(activeSource ?: "全部片源", Mark.TUNE,
+            if (sources.isNotEmpty()) Action(activeSource ?: "全部片源", mark = Mark.TUNE,
                 modifier = Modifier.widthIn(max = 183.dp).upToTabs(), chosen = filter.isNotBlank(),
                 keepLabel = !layout.narrow, iconOnly = layout.narrow) { listOpen = true }
         }
@@ -88,9 +88,9 @@ fun Search(vm: Theater, settings: Settings) {
             Row(Modifier.height(if (layout.short) 40.dp else 57.dp).fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val heading = if (layout.narrow && activeSource != null) activeSource else "“${state.query}”"
-                Label(heading, if (layout.narrow) 16 else 19, bold = true, modifier = Modifier.weight(1f))
+                Label(heading, size = if (layout.narrow) 16 else 19, bold = true, modifier = Modifier.weight(1f))
                 if (state.running) {
-                    Label("${state.complete} / ${state.expected} 个片源", 13, Secondary)
+                    Label("${state.complete} / ${state.expected} 个片源", size = 13, color = Secondary)
                     Progress(state.complete.toFloat() / state.expected, Modifier.width(54.dp).height(3.dp), Accent)
                 }
                 Chip("${results.size} 条", Accent)
@@ -118,7 +118,7 @@ fun Search(vm: Theater, settings: Settings) {
                                 options = { vm.filmOptions(film) }) { vm.details(film) }
                         }
                         if (!state.running && !state.exhausted) item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(Modifier.fillMaxWidth(), Alignment.Center) { Action("加载下一页", Mark.PLUS) { vm.find(next = true) } }
+                            Box(Modifier.fillMaxWidth(), Alignment.Center) { Action("加载下一页", mark = Mark.PLUS) { vm.find(next = true) } }
                         }
                     }
                 }
@@ -154,7 +154,7 @@ private fun FilmCard(
                 Cover(film, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxWidth().height(56.dp).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE708111B)))))
-                Label(film.note.ifBlank { film.category }, 12, Ink, bold = true,
+                Label(film.note.ifBlank { film.category }, size = 12, color = Ink, bold = true,
                     modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 6.dp))
                 if (film.kind != "正片") {
                     Box(Modifier.padding(7.dp)) { Chip(film.kind, Warn) }
@@ -163,8 +163,8 @@ private fun FilmCard(
                 }
             }
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Label(film.title, 15, Ink, true)
-                Label(listOf(film.year, film.siteName).filter(String::isNotBlank).joinToString(" · "), 12, Secondary)
+                Label(film.title, size = 15, color = Ink, bold = true)
+                Label(listOf(film.year, film.siteName).filter(String::isNotBlank).joinToString(" · "), size = 12, color = Secondary)
             }
         }
     }
@@ -197,10 +197,13 @@ fun Collection(vm: Theater, marks: List<Bookmark>) {
     val focus = rememberInitialFocus()
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Action("我的收藏", Mark.HEART, Modifier.upToTabs().focusAt(focus, !recent && selected < 0), chosen = !recent, small = true, keepLabel = layout.compact) { recent = false; vm.historyTab = false; vm.restoredCollection = "" }
-            Action("观看历史", Mark.CLOCK, Modifier.upToTabs().focusAt(focus, recent && selected < 0), chosen = recent, small = true, keepLabel = layout.compact) { recent = true; vm.historyTab = true; vm.restoredCollection = "" }
+            Action("我的收藏", mark = Mark.HEART, modifier = Modifier.upToTabs().focusAt(focus, !recent && selected < 0),
+                chosen = !recent, small = true, keepLabel = layout.compact) { recent = false; vm.historyTab = false; vm.restoredCollection = "" }
+            Action("观看历史", mark = Mark.CLOCK, modifier = Modifier.upToTabs().focusAt(focus, recent && selected < 0), chosen = recent,
+                small = true, keepLabel = layout.compact) { recent = true; vm.historyTab = true; vm.restoredCollection = "" }
             Spacer(Modifier.weight(1f))
-            if (recent && items.isNotEmpty()) Action("清空历史", Mark.TRASH, Modifier.upToTabs(), small = true, caution = true, iconOnly = layout.narrow) { confirm = true }
+            if (recent && items.isNotEmpty()) Action("清空历史", mark = Mark.TRASH, modifier = Modifier.upToTabs(), small = true,
+                caution = true, iconOnly = layout.narrow) { confirm = true }
         }
         Spacer(Modifier.height(17.dp))
         if (items.isEmpty()) {
@@ -247,7 +250,7 @@ fun LicenseSheet(close: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(paragraphs.size) { index ->
                 Tile(Modifier.fillMaxWidth().focusAt(first, index == 0), 10.dp, Night, zoom = 1f, click = {}) {
-                    Label(paragraphs[index], 13, Secondary, lines = 24, modifier = Modifier.padding(10.dp))
+                    Label(paragraphs[index], size = 13, color = Secondary, lines = 24, modifier = Modifier.padding(10.dp))
                 }
             }
         }

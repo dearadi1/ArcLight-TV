@@ -60,12 +60,12 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                 Spacer(Modifier.weight(1f))
                 val labelWidth = minOf(460.dp, layout.contentWidth - if (local && layout.compact) 219.dp else 155.dp).coerceAtLeast(80.dp)
                 val source = listOf(film.siteName, (currentInfo ?: advertised).label).filter(String::isNotBlank).joinToString(" · ")
-                Label(source, if (layout.narrow) 11 else 13, Ink, lines = 2,
+                Label(source, size = if (layout.narrow) 11 else 13, color = Ink, lines = 2,
                     modifier = Modifier.widthIn(max = labelWidth).glass(12.dp).padding(horizontal = 9.dp, vertical = 3.dp))
                 if (local) {
-                    Action("在线详情与选集", Mark.GLOBE, small = true, keepLabel = layout.compact) { vm.details(film.copy(lines = emptyList())) }
+                    Action("在线详情与选集", mark = Mark.GLOBE, small = true, keepLabel = layout.compact) { vm.details(film.copy(lines = emptyList())) }
                 } else {
-                    Action("换源", Mark.SWAP, small = true, keepLabel = true) { dialog = "source" }
+                    Action("换源", mark = Mark.SWAP, small = true, keepLabel = true) { dialog = "source" }
                 }
             }
             val featureHeight = layout.detailHeight
@@ -80,9 +80,10 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                     }
                     Text(film.title, fontSize = textSize.sp, color = Ink, fontWeight = FontWeight.Black,
                         letterSpacing = .35.sp, lineHeight = (textSize * 1.27f).sp, maxLines = if (layout.short) 1 else 2, overflow = TextOverflow.Ellipsis)
-                    if (featureHeight >= 128.dp) Label(film.description.ifBlank { film.kind }, 14, Ink, true)
-                    if (!layout.short && film.summary.isNotBlank()) Label(film.summary, 15, Secondary, lines = if (layout.smallCards) 1 else 2)
-                    if (!layout.smallCards && film.actors.isNotBlank()) Label("主演   ${film.actors}", 13, Secondary)
+                    if (featureHeight >= 128.dp) Label(film.description.ifBlank { film.kind }, size = 14, color = Ink, bold = true)
+                    if (!layout.short && film.summary.isNotBlank()) Label(film.summary, size = 15, color = Secondary,
+                        lines = if (layout.smallCards) 1 else 2)
+                    if (!layout.smallCards && film.actors.isNotBlank()) Label("主演   ${film.actors}", size = 13, color = Secondary)
                 }
                 Spacer(Modifier.height(if (layout.short) 8.dp else 20.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -110,8 +111,8 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
             }
             Spacer(Modifier.height(if (layout.short) 9.dp else 29.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label(if (local) "下载选集" else "选集", 20, bold = true)
-                Label("    共 ${choice.track.episodes.size} 集", 14, Secondary)
+                Label(if (local) "下载选集" else "选集", size = 20, bold = true)
+                Label("    共 ${choice.track.episodes.size} 集", size = 14, color = Secondary)
                 Spacer(Modifier.weight(1f))
                 val episode = buildList {
                     add(saved?.meta?.line ?: choice.track.name)
@@ -123,7 +124,8 @@ fun Details(vm: Theater, choice: Choice, library: List<Bookmark>, downloads: Lis
                     }
                     if (pos > 0) add(duration(pos))
                 }
-                Label(episode.joinToString("  ·  "), 15, Ink, true, modifier = Modifier.widthIn(max = if (layout.narrow) layout.contentWidth * .5f else 430.dp))
+                Label(episode.joinToString("  ·  "), size = 15, color = Ink, bold = true,
+                    modifier = Modifier.widthIn(max = if (layout.narrow) layout.contentWidth * .5f else 430.dp))
             }
             Spacer(Modifier.height(8.dp))
             key(film.key, choice.line) {
@@ -150,8 +152,9 @@ fun EpisodeGrid(
         contentPadding = PaddingValues(6.dp, 6.dp, 6.dp, 15.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         itemsIndexed(choice.track.episodes) { i, ep ->
-            Action(ep.label, if (i in selected) Mark.CHECK else null,
-                Modifier.fillMaxWidth().focusAt(focus, i == choice.index), chosen = i in selected, small = true, keepLabel = true) { toggle(i) }
+            Action(ep.label, mark = if (i in selected) Mark.CHECK else null,
+                modifier = Modifier.fillMaxWidth().focusAt(focus, i == choice.index), chosen = i in selected, small = true,
+                keepLabel = true) { toggle(i) }
         }
     }
 }
@@ -189,8 +192,8 @@ fun AlternativesSheet(
     val pending = inspect
     if (pending != null) {
         Sheet("选择版本  ·  ${pending.sourceName}", { inspect = null }, 680.dp) {
-            Label("${pending.film.title}  ·  ${pending.film.description}", 16, Ink, true, 2)
-            Label("无法确认是同一版本或集号，选择后从头开始。", 14, Warn)
+            Label("${pending.film.title}  ·  ${pending.film.description}", size = 16, color = Ink, bold = true, lines = 2)
+            Label("无法确认是同一版本或集号，选择后从头开始。", size = 14, color = Warn)
             EpisodeGrid(pending, Modifier.weight(1f, false), columns = 5, initialFocus = true) {
                 close(); choose(pending.copy(index = it), false)
             }
@@ -198,7 +201,7 @@ fun AlternativesSheet(
         return
     }
     Sheet("换源与换线", close, 660.dp) {
-        Label("${current.film.title}   /   ${current.episode.label}", 15, Secondary)
+        Label("${current.film.title}   /   ${current.episode.label}", size = 15, color = Secondary)
         val first = rememberInitialFocus()
         val downloads by vm.offline.browsing.collectAsStateWithLifecycle()
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -232,9 +235,9 @@ fun AlternativesSheet(
                     Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Label(candidate.sourceName, 16, bold = true)
-                            if (extra.isNotBlank()) Label(extra, 14, Secondary, lines = 2)
-                            if (!active && matched == null) Label(film.description, 13, Muted)
+                            Label(candidate.sourceName, size = 16, bold = true)
+                            if (extra.isNotBlank()) Label(extra, size = 14, color = Secondary, lines = 2)
+                            if (!active && matched == null) Label(film.description, size = 13, color = Muted)
                         }
                         when {
                             active -> Chip("当前线路", Accent)
@@ -245,7 +248,7 @@ fun AlternativesSheet(
                 }
             }
         }
-        if (loading) Label("正在查找…", 14, Muted)
-        else if (results.isEmpty() && options.size == 1) Label("暂无其他线路", 14, Muted)
+        if (loading) Label("正在查找…", size = 14, color = Muted)
+        else if (results.isEmpty() && options.size == 1) Label("暂无其他线路", size = 14, color = Muted)
     }
 }

@@ -38,12 +38,13 @@ internal fun SummarySheet(film: Film, local: Boolean, close: () -> Unit) {
                 Cover(film, Modifier.width(144.dp).aspectRatio(.68f).clip(RoundedCornerShape(13.dp)), localOnly = local)
             }
             Column(Modifier.weight(1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Label(film.title, 22, Ink, true, Int.MAX_VALUE)
-                if (film.description.isNotBlank()) Label(film.description, 14, Accent, true, Int.MAX_VALUE)
-                if (film.summary.isNotBlank()) Label(film.summary, 16, Ink, lines = Int.MAX_VALUE)
+                Label(film.title, size = 22, color = Ink, bold = true, lines = Int.MAX_VALUE)
+                if (film.description.isNotBlank()) Label(film.description, size = 14, color = Accent, bold = true,
+                    lines = Int.MAX_VALUE)
+                if (film.summary.isNotBlank()) Label(film.summary, size = 16, color = Ink, lines = Int.MAX_VALUE)
                 if (film.actors.isNotBlank()) {
-                    Label("主演", 14, Accent, true)
-                    Label(film.actors, 15, Secondary, lines = Int.MAX_VALUE)
+                    Label("主演", size = 14, color = Accent, bold = true)
+                    Label(film.actors, size = 15, color = Secondary, lines = Int.MAX_VALUE)
                 }
             }
         }
@@ -56,7 +57,7 @@ private fun SummaryNavigation(scroll: ScrollState, close: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         if (scroll.canScrollForward || scroll.canScrollBackward) {
-            Label("上下翻阅", 13, Secondary)
+            Label("上下翻阅", size = 13, color = Secondary)
             Spacer(Modifier.weight(1f).height(3.dp).drawBehind {
                 val fraction = scroll.value.toFloat() / scroll.maxValue.coerceAtLeast(1)
                 drawRect(Ink.copy(alpha = .24f))
@@ -113,7 +114,7 @@ internal fun DownloadSheet(vm: Theater, choice: Choice, close: () -> Unit) {
             }
         } else {
             val status = existing[choice.episode.label]?.status ?: "待下载"
-            Label("${choice.episode.label}  ·  $status", 15, Secondary, lines = 2)
+            Label("${choice.episode.label}  ·  $status", size = 15, color = Secondary, lines = 2)
         }
         DownloadActions(episodes.size, available, selection, close, Modifier.focusAt(first, !returnToQuality), { selected = it }) {
             close()
@@ -132,10 +133,10 @@ private fun DownloadHeading(
             Cover(choice.film, Modifier.size(50.dp, 70.dp).clip(RoundedCornerShape(7.dp)), showTitle = false)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Label(choice.film.title, 18, Ink, true)
-            Label(if (adaptive) quality.description else "原始文件  ·  保留内置音轨和字幕", 14, Secondary, lines = 2)
+            Label(choice.film.title, size = 18, color = Ink, bold = true)
+            Label(if (adaptive) quality.description else "原始文件  ·  保留内置音轨和字幕", size = 14, color = Secondary, lines = 2)
         }
-        if (adaptive) Action("规格", Mark.TUNE, modifier = modifier, small = true, keepLabel = true, onClick = edit)
+        if (adaptive) Action("规格", mark = Mark.TUNE, modifier = modifier, small = true, keepLabel = true, onClick = edit)
     }
 }
 
@@ -153,7 +154,8 @@ private fun DownloadGrid(
                 ExistingEpisode(episode.label, item)
             } else {
                 val active = index in selection
-                Action(episode.label, if (active) Mark.CHECK else null, Modifier.fillMaxWidth().semantics { selected = active },
+                Action(episode.label, mark = if (active) Mark.CHECK else null,
+                    modifier = Modifier.fillMaxWidth().semantics { selected = active },
                     chosen = active, small = true, keepLabel = true) { toggle(index) }
             }
         }
@@ -167,8 +169,8 @@ private fun ExistingEpisode(label: String, item: SavedItem) {
     val border = if (focused) Modifier.border(2.dp, Ink, RoundedCornerShape(12.dp)) else Modifier
     Column(Modifier.fillMaxWidth().then(border).onFocusChanged { focused = it.isFocused }.focusable()
         .glass(12.dp).padding(3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Label(label, 13, Secondary)
-        Label(if (item.canPause) "已在队列" else item.status, 12, Muted)
+        Label(label, size = 13, color = Secondary)
+        Label(if (item.canPause) "已在队列" else item.status, size = 12, color = Muted)
     }
 }
 
@@ -186,7 +188,7 @@ private fun DownloadActions(
                 if (selection.isEmpty()) select(setOf(available.first())) else enqueue()
             }
             if (count > 1) Action(if (all) "清空" else "全选") { select(if (all) emptySet() else available) }
-        } else Label("已在下载列表中", 14, Accent, modifier = Modifier.weight(1f))
+        } else Label("已在下载列表中", size = 14, color = Accent, modifier = Modifier.weight(1f))
         Action(if (available.isEmpty()) "关闭" else "取消", modifier = if (available.isEmpty()) modifier else Modifier, onClick = close)
     }
 }

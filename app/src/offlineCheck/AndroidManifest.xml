@@ -2,5 +2,6 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Install over the debug application on a test device to verify a cold start with no sockets. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" tools:node="remove" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
 </manifest>

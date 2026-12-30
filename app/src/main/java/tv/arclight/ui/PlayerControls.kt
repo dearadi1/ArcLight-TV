@@ -56,7 +56,7 @@ internal fun PauseClock(modifier: Modifier) {
         .background(Color(0x9E08090E), Pill).padding(horizontal = 11.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         Symbol(Mark.CLOCK, Ink, 14.dp)
-        Label(time, 14, Ink, true, spacing = .45f)
+        Label(time, size = 14, color = Ink, bold = true, spacing = .45f)
     }
 }
 
@@ -79,7 +79,8 @@ private fun TransportButton(
         val tint = if (focused) OnLight else if (selected) Accent else Ink
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             when (symbol) {
-                null -> Label(name.substringAfterLast(' '), 14, tint, true, modifier = Modifier.clearAndSetSemantics { })
+                null -> Label(name.substringAfterLast(' '), size = 14, color = tint, bold = true,
+                    modifier = Modifier.clearAndSetSemantics { })
                 Mark.REWIND, Mark.FORWARD -> SkipTen(symbol == Mark.FORWARD, tint)
                 else -> Box(Modifier.graphicsLayer { if (reversed) scaleX = -1f }) {
                     Symbol(symbol, tint, if (primary) 25.dp else 19.dp)
@@ -99,7 +100,7 @@ private fun SkipTen(forward: Boolean, tint: Color) {
         drawLine(tint, Offset(11.2f * k, .95f * k), tip, stroke.width, StrokeCap.Round)
         drawLine(tint, Offset(11.2f * k, 6.3f * k), tip, stroke.width, StrokeCap.Round)
     }
-    Label("10", 9, tint, true, modifier = Modifier.padding(top = 1.dp).clearAndSetSemantics { })
+    Label("10", size = 9, color = tint, bold = true, modifier = Modifier.padding(top = 1.dp).clearAndSetSemantics { })
 }
 
 @Composable
@@ -113,14 +114,14 @@ private fun NowPlaying(c: Playback, modifier: Modifier) {
             OriginalPoster(film.poster, Modifier.size(36.dp, 51.dp).clip(RoundedCornerShape(5.dp)), localOnly = local != null)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Label(film.title, if (LocalLayout.current.compact) 19 else 25, Ink, true)
+            Label(film.title, size = if (LocalLayout.current.compact) 19 else 25, color = Ink, bold = true)
             val source = when {
                 local?.completed == true -> "离线"
                 local != null -> local.status.replace("下载中", "边下边播")
                 else -> film.siteName
             }
             val meta = listOf(choice.episode.label, source, local?.meta?.line ?: choice.track.name)
-            Label(meta.filter { it.isNotBlank() }.distinct().joinToString("   ·   "), 14, Secondary, true)
+            Label(meta.filter { it.isNotBlank() }.distinct().joinToString("   ·   "), size = 14, color = Secondary, bold = true)
         }
         val height = c.player.videoSize.height
         if (c.size.isNotEmpty() && height >= 720) {
@@ -129,7 +130,8 @@ private fun NowPlaying(c: Playback, modifier: Modifier) {
                 height >= 1080 -> "1080p"
                 else -> "HD"
             }
-            Label(quality, 12, Ink, true, modifier = Modifier.border(.8.dp, Ink.copy(.48f), RoundedCornerShape(5.dp))
+            Label(quality, size = 12, color = Ink, bold = true,
+                modifier = Modifier.border(.8.dp, Ink.copy(.48f), RoundedCornerShape(5.dp))
                 .padding(horizontal = 6.dp, vertical = 2.dp))
         }
     }
@@ -258,7 +260,7 @@ internal fun Timeline(c: Playback, seeker: SeekPreview, modifier: Modifier = Mod
             progressBarRangeInfo = ProgressBarRangeInfo(fraction(elapsed), 0f..1f)
             if (length > 0) setProgress { c.seekTo((length * it.coerceIn(0f, 1f)).toLong()); true }
         }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-        Label(duration(elapsed), 14, if (engaged) Accent else Ink, true)
+        Label(duration(elapsed), size = 14, color = if (engaged) Accent else Ink, bold = true)
         Box(Modifier.weight(1f).fillMaxHeight().pointerInput(c, length, seeker) {
             if (length <= 0) return@pointerInput
             awaitEachGesture {
@@ -299,11 +301,11 @@ internal fun Timeline(c: Playback, seeker: SeekPreview, modifier: Modifier = Mod
                         .coerceIn(0.dp, (maxWidth - width).coerceAtLeast(0.dp))
                     Box(Modifier.offset(x = left, y = (-28).dp).width(width)
                         .background(Ink, Pill).padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                        Label(duration(target), 14, OnLight, true)
+                        Label(duration(target), size = 14, color = OnLight, bold = true)
                     }
                 }
             }
         }
-        Label(if (length > 0) duration(length) else "--:--", 14, Secondary, true)
+        Label(if (length > 0) duration(length) else "--:--", size = 14, color = Secondary, bold = true)
     }
 }
